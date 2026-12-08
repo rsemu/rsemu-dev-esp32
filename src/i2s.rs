@@ -63,11 +63,11 @@
 //! (`I2S_FIFO_RD` reads 0, no `RX_WFULL`/`RX_TAKE_DATA`/`RX_HUNG`), and
 //! timing beyond a line at a time: the DMA is instantaneous.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::camrx::{Due, Lazy, Timeline};
 use super::dmadesc::{self, Rules, Walker, any_buffer, cause};
@@ -269,7 +269,7 @@ impl State {
             self.rx_words = self.rx_words.wrapping_add(1);
             if eof_num != 0 && self.rx_words >= eof_num {
                 self.rx_words = 0;
-                out.push((core::mem::take(&mut cur), true));
+                out.push((::core::mem::take(&mut cur), true));
             }
         }
         if !cur.is_empty() {

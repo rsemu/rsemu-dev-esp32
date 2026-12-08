@@ -46,9 +46,9 @@
 //! `irq` stays low on both parts (the ESP32 block has no interrupt). Nor is
 //! the Digital Signature block that borrows the engine on the S3.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::fmt;
 
 use purecrypto::cipher::{Aes128, Aes192, Aes256, BlockCipher};
 

@@ -61,10 +61,10 @@
 //! Espressif Systems (Shanghai) PTE LTD, Apache-2.0), read as data. No
 //! driver, ROM or emulator source of any licence was consulted.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Chip, IntBits, OutPin, Window, merge, port_index};
 use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
@@ -292,7 +292,7 @@ impl Regs {
         let (irq, levels) = {
             let s = self.state.lock();
             let levels: [bool; MAX_CHANNELS] =
-                core::array::from_fn(|n| n < channels && s.level(chip, n));
+                ::core::array::from_fn(|n| n < channels && s.level(chip, n));
             (s.int.level(), levels)
         };
         self.irq.drive(irq);

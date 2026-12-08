@@ -28,10 +28,10 @@
 //! Lazily advanced on the timer clock (`clock =` 16 MHz): a count is ticks
 //! since an epoch, and the scheduler hears only of the next alarm.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, IntBits, Lazy, NEVER, OutPin, Window, merge};
 use crate::core::device::{Device, DeviceClass, RealizeCtx, ResetKind};

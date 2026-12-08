@@ -49,10 +49,54 @@
 //! No emulator source of any licence, no ROM disassembly and no GPL toolchain
 //! source was opened.
 
+#![cfg(feature = "dev-esp32")]
+#![cfg_attr(not(feature = "std"), no_std)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+extern crate alloc;
+
+// Path-preserving imports (rsemu docs/split/design.md §1.1). The code here
+// moved out of the rsemu monolith and still names `crate::core::…`,
+// `crate::dev::…` and so on; these resolve those paths to the crates that
+// hold them now. Transitional: the paths can be rewritten to the direct form
+// at leisure.
+#[allow(unused_imports)]
+use rsemu_bus as bus;
+#[allow(unused_imports)]
+use rsemu_core as core;
+#[allow(unused_imports)]
+use rsemu_core::host;
+#[allow(unused_imports)]
+use rsemu_core::machine;
+#[allow(unused_imports)]
+use rsemu_float as float;
+#[allow(unused_imports)]
+pub(crate) mod cpu {
+    pub(crate) use rsemu_cpu_xtensa as xtensa;
+}
+#[allow(unused_imports)]
+pub(crate) mod dev {
+    pub(crate) use crate as esp32;
+    pub(crate) use rsemu_core::dev::*;
+    pub(crate) use rsemu_core::dt::fdt;
+    #[cfg(feature = "rsemu-dev-display")]
+    pub(crate) use rsemu_dev_display as display;
+    #[cfg(feature = "rsemu-dev-display")]
+    pub(crate) use rsemu_dev_display::*;
+    pub(crate) use rsemu_dev_periph as periph;
+    pub(crate) use rsemu_dev_periph::*;
+    #[cfg(feature = "rsemu-dev-storage")]
+    pub(crate) use rsemu_dev_storage as storage;
+    #[cfg(feature = "rsemu-dev-storage")]
+    pub(crate) use rsemu_dev_storage::*;
+    #[cfg(feature = "rsemu-dev-usb")]
+    pub(crate) use rsemu_dev_usb as usb;
+}
+
+use ::core::fmt;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use crate::core::error::{BusError, Error, Result};
 use crate::core::hosts::HostKind;

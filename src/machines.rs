@@ -18,7 +18,7 @@ pub static ESP32: CatalogEntry = CatalogEntry {
     name: "esp32",
     summary: "Espressif ESP32 (Blockstream Jade v1.1): two Xtensa LX6 cores, an ESP-IDF app image booted off the flash",
     media: &["flash", "rom", "rom-data"],
-    source: include_str!("../../../machines/esp32.machine"),
+    source: include_str!("../machines/esp32.machine"),
 };
 
 /// An Espressif ESP32-S3-PICO-1-N8R8 wired as the Blockstream Jade Plus: two
@@ -30,7 +30,7 @@ pub static ESP32S3: CatalogEntry = CatalogEntry {
     name: "esp32s3",
     summary: "Espressif ESP32-S3 (Blockstream Jade Plus): two Xtensa LX7 cores, flash and PSRAM behind the MMU",
     media: &["flash", "rom"],
-    source: include_str!("../../../machines/esp32s3.machine"),
+    source: include_str!("../machines/esp32s3.machine"),
 };
 
 /// Add this family's boards, chip templates and built-in images to `c`, and

@@ -120,11 +120,11 @@
 //! [`crate::bus::i2c`]. No driver, ROM or emulator source of any licence was
 //! consulted.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Chip, IntBits, OutPin, Window, merge};
 use crate::bus::i2c::{Ack, Address, Direction, I2cBus, Transaction, buses};

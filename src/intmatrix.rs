@@ -40,11 +40,11 @@
 //! `0x7fc`. [`IntMatrix`] is the routing both share; `esp32s3.intmatrix` is
 //! the S3's block.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, OutPin, Window, merge, port_index};
 use crate::core::device::{Device, DeviceClass, RealizeCtx, ResetKind, SinkPin};

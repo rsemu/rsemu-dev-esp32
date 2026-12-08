@@ -70,11 +70,11 @@
 //! master the bus and drive wires. See [`GdmaLink`] for the details a
 //! peripheral author needs.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::dmadesc::{self, Rules, Walker, cause};
 use super::{Block, OutPin, Window, merge, port_index};
@@ -302,8 +302,8 @@ impl Engine {
     fn new() -> Engine {
         Engine {
             words: Mutex::with_rank(LockRank::DEVICE, reset_words()),
-            rx: core::array::from_fn(|_| Mutex::with_rank(LockRank::DEVICE, Walker::default())),
-            tx: core::array::from_fn(|_| Mutex::with_rank(LockRank::DEVICE, Walker::default())),
+            rx: ::core::array::from_fn(|_| Mutex::with_rank(LockRank::DEVICE, Walker::default())),
+            tx: ::core::array::from_fn(|_| Mutex::with_rank(LockRank::DEVICE, Walker::default())),
             bus: Mutex::with_rank(LockRank::LEAF, None),
             requester: AtomicU32::new(RequesterId::ANONYMOUS.0),
             in_irq: Default::default(),
@@ -449,9 +449,9 @@ impl Engine {
                 w[(reg(n, raw) / 4) as usize] & w[(reg(n, ena) / 4) as usize] & mask != 0
             };
             let ins: [bool; CHANNELS] =
-                core::array::from_fn(|n| level(n, IN_INT_RAW, IN_INT_ENA, IN_INT_MASK));
+                ::core::array::from_fn(|n| level(n, IN_INT_RAW, IN_INT_ENA, IN_INT_MASK));
             let outs: [bool; CHANNELS] =
-                core::array::from_fn(|n| level(n, OUT_INT_RAW, OUT_INT_ENA, OUT_INT_MASK));
+                ::core::array::from_fn(|n| level(n, OUT_INT_RAW, OUT_INT_ENA, OUT_INT_MASK));
             (ins, outs)
         };
         for n in 0..CHANNELS {

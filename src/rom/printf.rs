@@ -190,13 +190,13 @@ pub(super) fn format(
         if left {
             out.extend_from_slice(&prefix);
             out.extend_from_slice(&body);
-            out.extend(core::iter::repeat_n(b' ', pad));
+            out.extend(::core::iter::repeat_n(b' ', pad));
         } else if zero && numeric && precision.is_none() {
             out.extend_from_slice(&prefix);
-            out.extend(core::iter::repeat_n(b'0', pad));
+            out.extend(::core::iter::repeat_n(b'0', pad));
             out.extend_from_slice(&body);
         } else {
-            out.extend(core::iter::repeat_n(b' ', pad));
+            out.extend(::core::iter::repeat_n(b' ', pad));
             out.extend_from_slice(&prefix);
             out.extend_from_slice(&body);
         }

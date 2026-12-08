@@ -72,11 +72,11 @@
 //! behind matches the table. Nothing of it is in a snapshot; a load works it
 //! out again from the table.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::Chip;
 use crate::bus::spi::{ChipSelect, SpiBus, buses};
@@ -432,7 +432,7 @@ impl Shared {
                 wanting |= targets[cs as usize].is_none();
             }
         }
-        let old = core::mem::take(&mut *fast.ids.lock());
+        let old = ::core::mem::take(&mut *fast.ids.lock());
         let Some(mut topo) = fast.down.try_topology() else {
             // Somebody is reading the space behind: publish nothing, which
             // is always right, and try again at the next access.
@@ -759,7 +759,7 @@ impl Cache {
             chip,
             bus,
             mmu: Shared::invalid_table(chip),
-            arrays: core::array::from_fn(|_| Lane(Mutex::new([None, None]))),
+            arrays: ::core::array::from_fn(|_| Lane(Mutex::new([None, None]))),
             cores: [AtomicU64::new(NO_CORE), AtomicU64::new(NO_CORE)],
             processors,
             fast,

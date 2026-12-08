@@ -1,0 +1,128 @@
+[package]
+name          = "rsemu-dev-esp32"
+version       = "0.1.0"
+edition       = "2024"
+# The floor rsemu holds to (its Cargo.toml says why); CI builds on it.
+rust-version  = "1.91"
+authors       = ["Karpeles Lab Inc."]
+license       = "MIT"
+description   = "ESP32 and ESP32-S3 peripherals and boards for the rsemu emulator"
+repository    = "https://github.com/rsemu/rsemu-dev-esp32"
+homepage      = "https://github.com/rsemu/rsemu"
+readme        = "README.md"
+keywords      = ["emulator", "emulation", "no_std"]
+categories    = ["emulators", "no-std"]
+# What ships is what a dependent compiles: `src/` and the files it
+# `include_str!`s. Tests, docs, scripts and CI stay in the repository, and so
+# do the in-tree unit-test files, which only `cfg(test)` declares.
+exclude = [
+    "/.github",
+    "/docs",
+    "/scripts",
+    "/tests",
+    "/fuzz",
+    "/benches",
+    "/CLAUDE.md",
+    "/release-plz.toml",
+    "/CHANGELOG.md",
+    "/src/**/tests.rs",
+    "/src/**/tests/",
+    "/src/**/tests_*.rs",
+    "/src/**/*tests.rs",
+    "/src/**/conformance.rs",
+    "/machines/tests",
+]
+
+[dependencies]
+rsemu-float = { version = "0.1", default-features = false }
+rsemu-core = { version = "0.1", default-features = false }
+rsemu-bus = { version = "0.1", default-features = false }
+rsemu-cpu-xtensa = { version = "0.1", default-features = false }
+rsemu-dev-storage = { version = "0.1", default-features = false, optional = true }
+rsemu-dev-display = { version = "0.1", default-features = false, optional = true }
+rsemu-dev-periph = { version = "0.1", default-features = false }
+rsemu-dev-usb = { version = "0.1", default-features = false, optional = true }
+purecrypto = { version = "0.10", default-features = false, features = ["hash", "ec", "cipher"], optional = true }
+
+[features]
+# `std` is a default feature, as in rsemu: `--no-default-features` is the
+# `no_std` build. A dependent names exactly the components it wants; every
+# component feature has the same name as in rsemu, and a name that belongs to
+# another rsemu crate is forwarded to it (docs/split/design.md §3).
+default = ["std", "dev-esp32"]
+
+# `cpu-xtensa`'s `cpu-xtensa`, forwarded: the code here names it.
+cpu-xtensa = ["rsemu-cpu-xtensa/cpu-xtensa", "rsemu-float/float"]
+
+# Espressif ESP32 and ESP32-S3 on-chip peripherals (src/dev/esp32), the SoCs
+# of the Blockstream Jade and Jade Plus: the interrupt matrix, the ESP32's
+# DPORT and the S3's SYSTEM (the APP CPU held in reset until released, the
+# cross-core interrupts), RTC_CNTL (reset reasons, software resets, the RTC
+# watchdog and timer), the eFuse controller with its blocks as data, the flash
+# and PSRAM caches' MMUs over `flash.spinor` and `psram.qspi` arrays, the SPI
+# controllers (user transactions, flash commands, DMA), UART0-2 on character
+# ports, the timer groups with their watchdogs, GPIO with pins as wires, the
+# RNG, the S3's system timer and USB Serial/JTAG serial endpoint, the SHA,
+# AES and RSA accelerators (CPU-driven modes; the S3's DMA modes are stored,
+# not run), the S3's GDMA (the linked-list DMA its peripherals share), the
+# cameras -- the S3's LCD_CAM and the ESP32's I2S camera mode, each capturing
+# a `camera.sensor`'s frames into RAM by DMA (so this brings `dev-camera`) --
+# and `esp32.boot`: a stand-in for the mask ROM (none of Espressif's ROM is
+# shipped) and a direct boot of an ESP-IDF app image off the flash. Written
+# from Espressif's ESP32 and ESP32-S3 Technical Reference Manuals and
+# ESP-IDF's Apache-2.0 register headers. `no_std + alloc`; pulls `purecrypto`
+# -- permitted -- for the AES cipher (and, in tests, the reference hashes).
+dev-esp32 = ["rsemu-bus/bus-spi", "rsemu-bus/bus-uart", "rsemu-bus/bus-i2c", "rsemu-dev-storage", "rsemu-dev-storage/dev-flash-spinor", "rsemu-dev-storage/dev-psram-qspi", "rsemu-dev-periph/dev-camera", "dep:purecrypto", "rsemu-core/dev-medium"]
+
+# The `esp32` board (machines/esp32.machine): an ESP32-D0WDQ6-V3, two Xtensa
+# LX6 cores at 240 MHz, 520 KiB of SRAM, 4 MiB of flash and 4 MiB of PSRAM
+# behind the cache, wired as the Blockstream Jade v1.1 wires its ST7789
+# display, its AXP192 power management IC and its wheel and front button (a
+# keypad.matrix the host presses). Boots an ESP-IDF flash through
+# its second-stage bootloader, or an app image directly, on a behavioural
+# model of the mask ROM. Adds no dependencies.
+machine-esp32 = ["cpu-xtensa", "dev-esp32", "rsemu-dev-display", "rsemu-dev-display/dev-st77xx", "rsemu-dev-periph/dev-axp192", "rsemu-dev-periph/dev-keypad-matrix", "rsemu-bus/bus-i2c", "rsemu-bus/bus-i8080", "rsemu-bus/bus-spi", "rsemu-bus/bus-uart", "rsemu-dev-periph/dev-camera", "rsemu-dev-storage", "rsemu-dev-storage/dev-flash-spinor", "rsemu-core/dev-medium", "rsemu-dev-storage/dev-psram-qspi", "rsemu-float/float"]
+
+# The `esp32s3` board (machines/esp32s3.machine): an ESP32-S3-PICO-1-N8R8, two
+# Xtensa LX7 cores at 240 MHz, 512 KiB of SRAM, 8 MiB of flash and 8 MiB of
+# PSRAM in the package behind the cache MMU, wired as the Jade Plus wires its
+# ST7789 display, its USB Type-C controller (SGM7220), its USB OTG port
+# (dwc2) and its three buttons (a keypad.matrix the host presses). Boots an ESP-IDF flash through its second-stage bootloader, or an
+# app image directly, on a behavioural model of the mask ROM. Adds no
+# dependencies.
+machine-esp32s3 = ["cpu-xtensa", "dev-esp32", "rsemu-dev-display", "rsemu-dev-display/dev-st77xx", "rsemu-dev-usb", "rsemu-dev-usb/dev-usb-dwc2", "rsemu-dev-periph/dev-sgm7220", "rsemu-dev-periph/dev-i2c-regfile", "rsemu-dev-periph/dev-keypad-matrix", "rsemu-bus/bus-i2c", "rsemu-bus/bus-i8080", "rsemu-bus/bus-spi", "rsemu-bus/bus-uart", "rsemu-bus/bus-usb", "rsemu-dev-periph/dev-camera", "rsemu-dev-storage", "rsemu-dev-storage/dev-flash-spinor", "rsemu-core/dev-medium", "rsemu-dev-storage/dev-psram-qspi", "rsemu-float/float"]
+
+# Pulls in `std`. Without it the crate is `no_std + alloc`, which CI builds on
+# every commit — the emulation core must never depend on `std` (ROADMAP.md §0).
+std = ["rsemu-bus/std", "rsemu-core/std", "rsemu-cpu-xtensa/std", "rsemu-dev-display?/std", "rsemu-dev-periph/std", "rsemu-dev-storage?/std", "rsemu-dev-usb?/std", "rsemu-float/std"]
+
+# The optional dependency on `rsemu-dev-display`, turned on by the features that need it.
+rsemu-dev-display = ["dep:rsemu-dev-display"]
+
+# The optional dependency on `rsemu-dev-storage`, turned on by the features that need it.
+rsemu-dev-storage = ["dep:rsemu-dev-storage"]
+
+# The optional dependency on `rsemu-dev-usb`, turned on by the features that need it.
+rsemu-dev-usb = ["dep:rsemu-dev-usb"]
+
+[lints.rust]
+# Scoped `#[allow(unsafe_code)]` only in the subsystems rsemu's CLAUDE.md lists.
+unsafe_code       = "deny"
+missing_docs      = "warn"
+unreachable_pub   = "warn"
+
+[lints.clippy]
+# Guest arithmetic wraps by definition, so the intent is spelled out at every
+# site rather than inherited from the build profile.
+arithmetic_side_effects = "allow"
+
+# See rsemu's Cargo.toml: full DWARF makes the test binaries enormous.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

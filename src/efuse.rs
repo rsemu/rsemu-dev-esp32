@@ -44,12 +44,12 @@
 //! finish at once, clear their command bit and set `READ_DONE`/`PGM_DONE` in
 //! the interrupt quartet. The timing and voltage registers are stored.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Chip, IntBits, OutPin, Window, merge};
 use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};

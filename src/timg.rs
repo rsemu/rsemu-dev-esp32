@@ -69,10 +69,10 @@
 //! 80 MHz APB): a count is the ticks since an epoch divided by the divider,
 //! and the scheduler is told only of the next alarm or watchdog stage.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Chip, IntBits, Lazy, NEVER, OutPin, ResetCause, Window, merge};
 use crate::core::device::{Device, DeviceClass, MachineReset, PropertySpec, RealizeCtx, ResetKind};

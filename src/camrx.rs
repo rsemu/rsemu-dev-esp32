@@ -302,8 +302,8 @@ pub(crate) struct Lazy {
     advancing: AtomicBool,
 }
 
-impl core::fmt::Debug for Lazy {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl ::core::fmt::Debug for Lazy {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Lazy")
             .field("ticks", &self.ticks.load(Ordering::Relaxed))
             .finish_non_exhaustive()

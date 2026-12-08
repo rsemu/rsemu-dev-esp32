@@ -105,7 +105,7 @@ fn exec_cmd(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
         for i in (0..addr_bits / 8).rev() {
             tx.push((addr >> (8 * i)) as u8);
         }
-        tx.extend(core::iter::repeat_n(0u8, (dummy_bits / 8) as usize));
+        tx.extend(::core::iter::repeat_n(0u8, (dummy_bits / 8) as usize));
         tx.extend_from_slice(&out);
         got = super::flash::frame(rom, &tx, miso_len.min(4096) as usize);
     }

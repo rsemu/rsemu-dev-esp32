@@ -57,9 +57,9 @@
 //! their chaining state private: this block exposes that state as registers.
 //! The tests check them against `purecrypto` and FIPS 180-4's examples.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::fmt;
 
 use super::{Block, Chip, OutPin, Window, merge};
 use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
@@ -224,14 +224,14 @@ impl Alg {
     fn compress(self, h: &mut [u64; 8], block: &[u8]) {
         match self {
             Alg::Sha1 => {
-                let mut s: [u32; 5] = core::array::from_fn(|i| h[i] as u32);
+                let mut s: [u32; 5] = ::core::array::from_fn(|i| h[i] as u32);
                 sha1_compress(&mut s, block);
                 for (d, v) in h.iter_mut().zip(s) {
                     *d = u64::from(v);
                 }
             }
             Alg::Sha224 | Alg::Sha256 => {
-                let mut s: [u32; 8] = core::array::from_fn(|i| h[i] as u32);
+                let mut s: [u32; 8] = ::core::array::from_fn(|i| h[i] as u32);
                 sha256_compress(&mut s, block);
                 for (d, v) in h.iter_mut().zip(s) {
                     *d = u64::from(v);
@@ -558,7 +558,7 @@ impl State {
     /// S3: `SHA_H` as FIPS words.
     fn s3_state(&self, alg: Alg) -> [u64; 8] {
         let h = (S3_H / 4) as usize;
-        let words: [u32; 16] = core::array::from_fn(|i| self.words[h + i].swap_bytes());
+        let words: [u32; 16] = ::core::array::from_fn(|i| self.words[h + i].swap_bytes());
         words_to_state(alg, &words[..alg.state_words()])
     }
 

@@ -62,11 +62,11 @@
 //! `LCD_AFIFO_RESET` read 0, and nothing is ever sent: `LCD_START` does not
 //! clear itself and `LCD_TRANS_DONE_INT` is never raised.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::camrx::{Due, Lazy, Timeline, sample8};
 use super::gdma::{self, GdmaLink, Peripheral};

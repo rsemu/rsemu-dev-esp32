@@ -33,11 +33,11 @@
 //! machine files map its window as plain storage, since a pin's behaviour in
 //! this model depends only on the GPIO matrix's registers above.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Chip, OutPin, Window, merge, port_index};
 use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind, SinkPin};

@@ -13,10 +13,10 @@
 //! `0x96042000`, the header's reset value with that bit set, which with the
 //! eFuse bits [`super::efuse`] mints is an ESP32-D0WDQ6-V3.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Chip, Window, merge};
 use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};

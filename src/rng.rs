@@ -10,9 +10,9 @@
 //! bytes must not rely on (`core::rand`'s contract). A debug read peeks
 //! without drawing. The stream's position is saved and restored.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::fmt;
 
 use super::{Block, Window};
 use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};

@@ -25,10 +25,10 @@
 //!   cache power-down bits, the PVT monitors — is **stored**, with the
 //!   header's reset values, and changes nothing.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, OutPin, Window, merge, port_index};
 use crate::core::device::{Device, DeviceClass, RealizeCtx, ResetKind};
@@ -114,7 +114,7 @@ impl Regs {
         let (c0, from) = {
             let w = self.words.lock();
             let from: [bool; 4] =
-                core::array::from_fn(|i| w[(FROM_CPU_0 / 4) as usize + i] & 1 != 0);
+                ::core::array::from_fn(|i| w[(FROM_CPU_0 / 4) as usize + i] & 1 != 0);
             (w[0], from)
         };
         let resetting = c0 & RESETING != 0;

@@ -56,11 +56,11 @@
 //! the S3, and the S3's power-down and clock gates (`SYSTEM_RSA_PD_CTRL`) —
 //! the memories are always usable.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Chip, IntBits, OutPin, Window, merge};
 use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};

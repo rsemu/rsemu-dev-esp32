@@ -24,12 +24,12 @@
 //! numbers, the per-endpoint status registers and the PHY configuration
 //! are stored).
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, IntBits, OutPin, Window, merge};
 use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};

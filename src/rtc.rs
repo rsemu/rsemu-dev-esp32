@@ -46,10 +46,10 @@
 //! ESP32, 136 kHz on the S3): the timer is ticks since the last cold start,
 //! and the scheduler is told only of the watchdog's next stage.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Chip, IntBits, Lazy, NEVER, OutPin, POWER_ON, ResetCause, Window, merge};
 use crate::core::device::{Device, DeviceClass, MachineReset, PropertySpec, RealizeCtx, ResetKind};

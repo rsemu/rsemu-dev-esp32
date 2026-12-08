@@ -20,10 +20,10 @@
 //! buffer in PSRAM. The ROM model's `Cache_Enable_*`/`Cache_Disable_*`
 //! set and clear them from there.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Window, merge};
 use crate::core::device::{Device, DeviceClass, RealizeCtx, ResetKind};

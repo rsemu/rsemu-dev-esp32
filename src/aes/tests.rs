@@ -41,7 +41,7 @@ fn esp32_run(aes: &Aes, mode: u32, key: &[u32], text: &[u32]) -> [u32; 4] {
     }
     aes.regs.write(ESP32_START, 1, !0);
     assert_eq!(aes.peek(ESP32_IDLE), 1);
-    core::array::from_fn(|i| aes.peek(ESP32_TEXT + 4 * i as u32))
+    ::core::array::from_fn(|i| aes.peek(ESP32_TEXT + 4 * i as u32))
 }
 
 #[test]

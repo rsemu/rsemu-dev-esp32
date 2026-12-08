@@ -85,11 +85,11 @@
 //! carried to the slave, but bit timing is not), slave mode, CRC — is
 //! stored.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::gdma::{self, GdmaLink, Peripheral};
 use super::{Block, IntBits, OutPin, Window, merge};
@@ -528,7 +528,7 @@ impl Shared {
         tx: &[u8],
         rx_len: usize,
         duplex: bool,
-        wide: Option<(core::ops::Range<usize>, Lines)>,
+        wide: Option<(::core::ops::Range<usize>, Lines)>,
     ) -> Vec<u8> {
         let Some(cs) = cs else {
             return alloc::vec![0; rx_len];
@@ -611,7 +611,7 @@ impl Shared {
                 1
             };
             let start = tx.len();
-            tx.extend(core::iter::repeat_n(0u8, (cycles * lines / 8) as usize));
+            tx.extend(::core::iter::repeat_n(0u8, (cycles * lines / 8) as usize));
             dummy = Some((start..tx.len(), Lines(lines as u8)));
         }
         let duplex = user & 1 != 0;

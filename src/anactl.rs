@@ -11,10 +11,10 @@
 //! waits for it after reprogramming the S3's PLL (`rtc_clk.c`), and a PLL
 //! that is not modelled has nothing to calibrate.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::{Block, Window, merge};
 use crate::core::device::{Device, DeviceClass, RealizeCtx, ResetKind};

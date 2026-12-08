@@ -324,7 +324,7 @@ fn negdf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
 
 /// libgcc's comparison results: `ord` for an ordered pair, `unordered` if
 /// either is a NaN.
-fn cmp_result(ord: Option<core::cmp::Ordering>, unordered: i32) -> u32 {
+fn cmp_result(ord: Option<::core::cmp::Ordering>, unordered: i32) -> u32 {
     match ord {
         Some(o) => o as i32 as u32,
         None => unordered as u32,

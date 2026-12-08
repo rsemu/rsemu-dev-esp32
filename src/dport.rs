@@ -32,10 +32,10 @@
 //!   memory power-down — is **stored** with the reset values
 //!   `soc/dport_reg.h` gives, and changes nothing.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::intmatrix::{ESP32_SOURCES, IntMatrix};
 use super::{Block, OutPin, Window, merge};
@@ -159,7 +159,7 @@ impl Regs {
             let w = self.words.lock();
             let (reset, hold) = Self::app_lines(&w);
             let from: [bool; 4] =
-                core::array::from_fn(|i| w[(FROM_CPU_0 / 4) as usize + i] & 1 != 0);
+                ::core::array::from_fn(|i| w[(FROM_CPU_0 / 4) as usize + i] & 1 != 0);
             (reset, hold, from)
         };
         // Reset first, so that a core let go of in one write is reset

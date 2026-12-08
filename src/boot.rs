@@ -108,12 +108,12 @@
 //! writes is guest memory, which the snapshot holds, or a core's reset
 //! address, which a build rebuilds.
 
+use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::Chip;
 use crate::bus::spi::{ChipSelect, SpiBus, buses};
@@ -565,7 +565,7 @@ impl Image {
     ///
     /// A missing magic byte, too many segments, or a segment that runs off
     /// the end.
-    pub fn parse(bytes: &[u8]) -> core::result::Result<Image, String> {
+    pub fn parse(bytes: &[u8]) -> ::core::result::Result<Image, String> {
         if bytes.len() < 24 || bytes[0] != MAGIC {
             return Err(String::from("no app image: the first byte is not 0xE9"));
         }
@@ -935,7 +935,7 @@ impl Inner {
         &self,
         flash: &RamStore,
         offset: u64,
-    ) -> core::result::Result<(Vec<u8>, Image), String> {
+    ) -> ::core::result::Result<(Vec<u8>, Image), String> {
         let len = flash.len().saturating_sub(offset).min(16 << 20) as usize;
         let mut bytes = alloc::vec![0u8; len];
         flash
@@ -1004,7 +1004,7 @@ impl Inner {
         &self,
         space: &AddressSpace,
         requester: RequesterId,
-    ) -> core::result::Result<Report, String> {
+    ) -> ::core::result::Result<Report, String> {
         let flash = self
             .bus
             .slave(ChipSelect(0))

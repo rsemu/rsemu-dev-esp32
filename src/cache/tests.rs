@@ -34,7 +34,7 @@ fn rig(chip: Chip) -> (Cache, Arc<RamStore>, Arc<RamStore>) {
     (c, flash, psram)
 }
 
-fn rd(c: &Cache, region: &str, off: u64, attrs: MemAttrs) -> core::result::Result<u32, BusError> {
+fn rd(c: &Cache, region: &str, off: u64, attrs: MemAttrs) -> ::core::result::Result<u32, BusError> {
     let r = c.region(region).unwrap();
     let ops = match r.kind() {
         crate::core::space::RegionKind::Io(ops) => Arc::clone(ops),

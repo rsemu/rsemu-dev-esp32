@@ -263,7 +263,7 @@ fn ensure(
     attrs: MemAttrs,
     rules: &Rules,
     receive: bool,
-) -> core::result::Result<(Dscr, u32), Halt> {
+) -> ::core::result::Result<(Dscr, u32), Halt> {
     // At most two fetches: a restart's re-read of DW2, then the descriptor.
     for _ in 0..2 {
         let (addr, reread, epoch) = {

@@ -314,7 +314,7 @@ fn drom_end(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
 }
 
 /// The S3 table entries `bus` (`CACHE_IBUS` 0, `CACHE_DBUS` 1) owns.
-fn bus_entries(rom: &Rom, bus: u32) -> core::ops::Range<u32> {
+fn bus_entries(rom: &Rom, bus: u32) -> ::core::ops::Range<u32> {
     let [i, d] = rom.with_state(|s| s.idrom);
     let (lo, hi) = if bus == 0 {
         (0, i)

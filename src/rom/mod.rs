@@ -62,12 +62,12 @@ mod syms_esp32;
 mod syms_esp32s3;
 mod sys;
 
+use ::core::fmt;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::Chip;
 use crate::bus::spi::SpiBus;
