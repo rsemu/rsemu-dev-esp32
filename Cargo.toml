@@ -44,6 +44,16 @@ rsemu-dev-periph = { version = "0.2", default-features = false }
 rsemu-dev-usb = { version = "0.2", default-features = false, optional = true }
 purecrypto = { version = "0.10", default-features = false, features = ["hash", "ec", "cipher"], optional = true }
 
+[dev-dependencies]
+# The families the integration tests' catalog composes (tests/common/mod.rs),
+# with what the two boards place: the SPI flash and PSRAM, the ST7789 and its
+# panel capture, the keypad, camera, AXP192, SGM7220 and I2C register files,
+# and the S3's DWC2.
+rsemu-dev-storage = { version = "0.2", features = ["dev-flash-spinor", "dev-psram-qspi"] }
+rsemu-dev-display = { version = "0.2", features = ["dev-st77xx"] }
+rsemu-dev-periph = { version = "0.2", features = ["dev-camera", "dev-keypad-matrix", "dev-axp192", "dev-sgm7220", "dev-i2c-regfile"] }
+rsemu-dev-usb = { version = "0.2", features = ["dev-usb-dwc2"] }
+
 [features]
 # `std` is a default feature, as in rsemu: `--no-default-features` is the
 # `no_std` build. A dependent names exactly the components it wants; every
