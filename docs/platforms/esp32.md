@@ -2,9 +2,9 @@
 
 Consumed by [`machines/esp32.machine`](../../machines/esp32.machine),
 [`machines/esp32s3.machine`](../../machines/esp32s3.machine),
-[`src/dev/esp32`](../../src/dev/esp32), [`tests/esp32_board.rs`](../../tests/esp32_board.rs)
+[`src/dev/esp32`](../../src), [`tests/esp32_board.rs`](../../tests/esp32_board.rs)
 and [`tests/esp32s3_board.rs`](../../tests/esp32s3_board.rs). The cores are
-[`cpu.xtensa`](../../src/cpu/xtensa) in its `esp32` (LX6) and `esp32s3` (LX7)
+[`cpu.xtensa`](https://github.com/rsemu/rsemu-cpu-xtensa/tree/master/src) in its `esp32` (LX6) and `esp32s3` (LX7)
 configurations.
 
 ## Why the boards exist
@@ -77,9 +77,9 @@ mapped.
 ## How it boots
 
 rsemu ships no part of Espressif's mask ROM, and nothing is derived from it.
-[`esp32.boot`](../../src/dev/esp32/boot.rs) does what the ROM does at reset,
+[`esp32.boot`](../../src/boot.rs) does what the ROM does at reset,
 from the image format and the TRMs, and a **behavioural model of the ROM**
-([`src/dev/esp32/rom`](../../src/dev/esp32/rom)) answers the calls ESP-IDF's
+([`src/dev/esp32/rom`](../../src/rom)) answers the calls ESP-IDF's
 code makes into it.
 
 Whenever the PRO core starts — power-on, a machine reset, and a reset of the
