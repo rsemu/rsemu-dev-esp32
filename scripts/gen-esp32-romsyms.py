@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/dev/esp32/rom/syms_esp32.rs and syms_esp32s3.rs.
+"""Generate src/rom/syms_esp32.rs and syms_esp32s3.rs.
 
 The tables are the ROM *symbol addresses* Espressif publishes in ESP-IDF's
 ROM linker scripts (components/esp_rom/<chip>/ld/*.ld, ESP-IDF, Copyright
@@ -89,7 +89,7 @@ def main():
         v = dict(re.findall(r"#define ESP_IDF_VERSION_(MAJOR|MINOR|PATCH)\s+(\d+)", open(vfile).read()))
         version = "v%s.%s.%s" % (v.get("MAJOR"), v.get("MINOR"), v.get("PATCH"))
     here = os.path.dirname(os.path.abspath(__file__))
-    out_dir = os.path.join(here, "..", "src", "dev", "esp32", "rom")
+    out_dir = os.path.join(here, "..", "src", "rom")
     for chip, (files, (lo, hi)) in CHIPS.items():
         ld = os.path.join(idf, "components", "esp_rom", chip, "ld")
         values = parse([os.path.join(ld, f) for f in files])
