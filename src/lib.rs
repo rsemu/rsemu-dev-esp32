@@ -1,4 +1,5 @@
 //! Espressif ESP32 and ESP32-S3 on-chip peripherals: the SoCs of the
+#![cfg(feature = "dev-esp32")]
 //! Blockstream Jade (ESP32-D0WDQ6-V3) and Jade Plus (ESP32-S3-PICO-1-N8R8).
 //!
 //! The two parts share most of their peripheral designs — the same UART, the
@@ -49,7 +50,6 @@
 //! No emulator source of any licence, no ROM disassembly and no GPL toolchain
 //! source was opened.
 
-#![cfg(feature = "dev-esp32")]
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
