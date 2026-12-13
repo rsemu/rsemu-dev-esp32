@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::snapshot_round_trip;
+use crate::testutil::snapshot_round_trip;
 
 #[test]
 fn every_operation_is_done_and_the_caches_idle() {

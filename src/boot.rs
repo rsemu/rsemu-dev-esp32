@@ -116,17 +116,17 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::Chip;
-use crate::bus::spi::{ChipSelect, SpiBus, buses};
-use crate::core::device::{Device, DeviceClass, ExportId, PropertySpec, RealizeCtx, ResetKind};
-use crate::core::error::{Error, Result};
-use crate::core::props::{Media, Props, ValueKind};
-use crate::core::space::{
+use rsemu_bus::spi::{ChipSelect, SpiBus, buses};
+use rsemu_core::device::{Device, DeviceClass, ExportId, PropertySpec, RealizeCtx, ResetKind};
+use rsemu_core::error::{Error, Result};
+use rsemu_core::machine::{BindCtx, Instance};
+use rsemu_core::props::{Media, Props, ValueKind};
+use rsemu_core::space::{
     AddressSpace, MemAttrs, RamStore, Region, RegionRef, RequesterId, RomStore, RomWrite,
 };
-use crate::core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use crate::core::sync::{AtomicU64, LockRank, Mutex, Ordering};
-use crate::core::value::Width;
-use crate::machine::{BindCtx, Instance};
+use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
+use rsemu_core::sync::{AtomicU64, LockRank, Mutex, Ordering};
+use rsemu_core::value::Width;
 
 /// The class name.
 pub const CLASS_NAME: &str = "esp32.boot";
@@ -1238,12 +1238,12 @@ impl Instance for Boot {
             // The ROM model answers the cores' calls into the stand-in ROM.
             #[cfg(feature = "cpu-xtensa")]
             if let Some(m) = &self.inner.model {
-                let slot = ctx.export_as::<crate::cpu::xtensa::native::NativeSlot>(
+                let slot = ctx.export_as::<rsemu_cpu_xtensa::native::NativeSlot>(
                     path,
                     ExportId::NATIVE_CODE,
                 )?;
                 slot.install(Some(
-                    Arc::clone(m) as Arc<dyn crate::cpu::xtensa::native::Native>
+                    Arc::clone(m) as Arc<dyn rsemu_cpu_xtensa::native::Native>
                 ));
             }
         }
@@ -1263,7 +1263,7 @@ impl Instance for Boot {
 /// # Errors
 ///
 /// If something already claimed the name.
-pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
+pub fn register(registry: &mut rsemu_core::Registry) -> Result<()> {
     registry.add(&CLASS)
 }
 
@@ -1272,14 +1272,14 @@ pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
 /// # Errors
 ///
 /// If the class is already bound.
-pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
+pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     bindings.bind(CLASS_NAME, |props| Ok(Arc::new(Boot::new(props)?)))
 }
 
 /// The validator's view of this class.
 #[must_use]
-pub fn schema() -> crate::machine::validate::ClassSchema {
-    use crate::machine::validate::{ClassSchema, PropSchema};
+pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
+    use rsemu_core::machine::validate::{ClassSchema, PropSchema};
     ClassSchema::new(CLASS_NAME)
         .prop(PropSchema::new("chip", ValueKind::Str).values(Chip::NAMES))
         .prop(PropSchema::new("bus", ValueKind::Str))

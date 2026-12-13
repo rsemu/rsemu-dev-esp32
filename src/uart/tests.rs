@@ -1,6 +1,6 @@
 use super::*;
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
-use crate::host::chardev::CharPort;
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
+use rsemu_core::host::chardev::CharPort;
 
 fn uart(chip: Chip) -> (Uart, Arc<CharPort>, Arc<Probe>) {
     let port = Arc::new(CharPort::new());

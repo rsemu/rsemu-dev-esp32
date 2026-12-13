@@ -1,8 +1,8 @@
 use super::*;
-use crate::core::space::RamStore;
-use crate::core::value::Width;
-use crate::dev::esp32::dmadesc::{OWNER, SUC_EOF};
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::dmadesc::{OWNER, SUC_EOF};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
+use rsemu_core::space::RamStore;
+use rsemu_core::value::Width;
 
 const RAM: u32 = 0x3fc8_8000;
 

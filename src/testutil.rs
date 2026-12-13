@@ -3,10 +3,10 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::core::device::Device;
-use crate::core::state::{MachineShape, Migrations, StateReader, StateWriter};
-use crate::core::sync::{AtomicU32, Ordering};
-use crate::core::wire::{Level, Wire, WireId, WireIdAllocator, WireSink, WireSource};
+use rsemu_core::device::Device;
+use rsemu_core::state::{MachineShape, Migrations, StateReader, StateWriter};
+use rsemu_core::sync::{AtomicU32, Ordering};
+use rsemu_core::wire::{Level, Wire, WireId, WireIdAllocator, WireSink, WireSource};
 
 /// A wire end that remembers the last level and counts rising edges.
 #[derive(Debug, Default)]

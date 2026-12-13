@@ -1,6 +1,6 @@
 use super::*;
-use crate::core::wire::{Wire, WireIdAllocator};
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
+use rsemu_core::wire::{Wire, WireIdAllocator};
 
 fn w(g: &Gpio, off: u32, v: u32) {
     Regs(Arc::clone(&g.shared)).write(off, v, !0);

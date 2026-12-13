@@ -78,15 +78,15 @@ use alloc::vec::Vec;
 
 use super::dmadesc::{self, Rules, Walker, cause};
 use super::{Block, OutPin, Window, merge, port_index};
-use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
-use crate::core::error::{Error, Result};
-use crate::core::hosts::{HostKind, HostObjects};
-use crate::core::props::{Props, ValueKind};
-use crate::core::space::{AddressSpace, MemAttrs, MemOps, Region, RegionRef, RequesterId};
-use crate::core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use crate::core::sync::{AtomicU32, LockRank, Mutex, Ordering};
-use crate::core::wire::WireSource;
-use crate::machine::realize::{BindCtx, Instance};
+use rsemu_core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
+use rsemu_core::error::{Error, Result};
+use rsemu_core::hosts::{HostKind, HostObjects};
+use rsemu_core::machine::realize::{BindCtx, Instance};
+use rsemu_core::props::{Props, ValueKind};
+use rsemu_core::space::{AddressSpace, MemAttrs, MemOps, Region, RegionRef, RequesterId};
+use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
+use rsemu_core::sync::{AtomicU32, LockRank, Mutex, Ordering};
+use rsemu_core::wire::WireSource;
 
 /// The class name.
 pub const CLASS_NAME: &str = "esp32s3.gdma";
@@ -1004,7 +1004,7 @@ impl Instance for Gdma {
 /// # Errors
 ///
 /// If something already claimed the name.
-pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
+pub fn register(registry: &mut rsemu_core::Registry) -> Result<()> {
     registry.add(&CLASS)
 }
 
@@ -1013,14 +1013,14 @@ pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
 /// # Errors
 ///
 /// If the class is already bound.
-pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
+pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     bindings.bind(CLASS_NAME, |props| Ok(Arc::new(Gdma::new(props)?)))
 }
 
 /// The validator's view of this class.
 #[must_use]
-pub fn schema() -> crate::machine::validate::ClassSchema {
-    use crate::machine::validate::{ClassSchema, PortDir, PropSchema};
+pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
+    use rsemu_core::machine::validate::{ClassSchema, PortDir, PropSchema};
     let mut s = ClassSchema::new(CLASS_NAME)
         .prop(PropSchema::new("link", ValueKind::Str))
         .region("")

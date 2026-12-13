@@ -5,7 +5,7 @@
 
 // Every board is optional; a build with none still compiles this module.
 #[allow(unused_imports)]
-use crate::machine::{BuiltinImage, Catalog, CatalogEntry};
+use rsemu_core::machine::{BuiltinImage, Catalog, CatalogEntry};
 
 /// An Espressif ESP32-D0WDQ6-V3 wired as the Blockstream Jade v1.1: two
 /// Xtensa LX6 cores, 4 MiB of flash and 4 MiB of PSRAM behind the cache, the
@@ -41,22 +41,22 @@ pub static ESP32S3: CatalogEntry = CatalogEntry {
 /// If a board or template of the same name and different text is already in
 /// the catalog, or registering a family fails.
 #[allow(unused_variables)]
-pub(crate) fn register(c: &mut Catalog) -> crate::core::Result<()> {
+pub(crate) fn register(c: &mut Catalog) -> rsemu_core::Result<()> {
     #[cfg(feature = "machine-esp32")]
     {
-        crate::cpu::xtensa::register(c)?;
-        crate::dev::display::register(c)?;
-        crate::dev::periph::register(c)?;
-        crate::dev::storage::register(c)?;
+        rsemu_cpu_xtensa::register(c)?;
+        rsemu_dev_display::register(c)?;
+        rsemu_dev_periph::register(c)?;
+        rsemu_dev_storage::register(c)?;
         c.add_machine(&ESP32)?;
     }
     #[cfg(feature = "machine-esp32s3")]
     {
-        crate::cpu::xtensa::register(c)?;
-        crate::dev::display::register(c)?;
-        crate::dev::periph::register(c)?;
-        crate::dev::storage::register(c)?;
-        crate::dev::usb::register(c)?;
+        rsemu_cpu_xtensa::register(c)?;
+        rsemu_dev_display::register(c)?;
+        rsemu_dev_periph::register(c)?;
+        rsemu_dev_storage::register(c)?;
+        rsemu_dev_usb::register(c)?;
         c.add_machine(&ESP32S3)?;
     }
     Ok(())

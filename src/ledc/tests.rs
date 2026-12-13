@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
 
 fn w(d: &Ledc, off: u32, v: u32) {
     d.regs.write(off, v, !0);

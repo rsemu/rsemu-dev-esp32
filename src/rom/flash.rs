@@ -22,11 +22,11 @@ use alloc::vec::Vec;
 
 use super::libc::bytes;
 use super::{Func, Rom};
-use crate::bus::spi::ChipSelect;
-use crate::core::space::{AddressSpace, MemAttrs};
-use crate::core::value::Width;
-use crate::cpu::xtensa::native::{NativeCall, Outcome};
-use crate::dev::esp32::Chip;
+use crate::Chip;
+use rsemu_bus::spi::ChipSelect;
+use rsemu_core::space::{AddressSpace, MemAttrs};
+use rsemu_core::value::Width;
+use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
 
 pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
     t.extend_from_slice(&[

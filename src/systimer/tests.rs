@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
 
 fn w(t: &SysTimer, off: u32, v: u32) {
     Regs(Arc::clone(&t.shared)).write(off, v, !0);

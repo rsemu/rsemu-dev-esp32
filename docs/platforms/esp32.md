@@ -2,7 +2,7 @@
 
 Consumed by [`machines/esp32.machine`](../../machines/esp32.machine),
 [`machines/esp32s3.machine`](../../machines/esp32s3.machine),
-[`src/dev/esp32`](../../src), [`tests/esp32_board.rs`](../../tests/esp32_board.rs)
+[`src`](../../src), [`tests/esp32_board.rs`](../../tests/esp32_board.rs)
 and [`tests/esp32s3_board.rs`](../../tests/esp32s3_board.rs). The cores are
 [`cpu.xtensa`](https://github.com/rsemu/rsemu-cpu-xtensa/tree/master/src) in its `esp32` (LX6) and `esp32s3` (LX7)
 configurations.
@@ -39,7 +39,7 @@ cross-core interrupt, the release from reset) reaches it at the instruction
 that raised it, and two cores both awake run at most 1000 cycles apart.
 
 The S3's LX7 carries the **Processor Instruction Extensions** (PIE) as
-coprocessor 3 (`src/cpu/xtensa/pie`; S3 TRM v1.8 chapter 1): the register
+coprocessor 3 (`rsemu-cpu-xtensa/src/pie`; S3 TRM v1.8 chapter 1): the register
 file — `q0`–`q7`, `QACC_H`/`QACC_L`, `ACCX`, `SAR_BYTE`, `FFT_BIT_WIDTH`,
 `UA_STATE`, with their `RUR`/`WUR` user registers 0–18 — and all 220
 instructions: the loads, stores and moves the toolchain's `memset`/`memcpy`
@@ -79,7 +79,7 @@ mapped.
 rsemu ships no part of Espressif's mask ROM, and nothing is derived from it.
 [`esp32.boot`](../../src/boot.rs) does what the ROM does at reset,
 from the image format and the TRMs, and a **behavioural model of the ROM**
-([`src/dev/esp32/rom`](../../src/rom)) answers the calls ESP-IDF's
+([`src/rom`](../../src/rom)) answers the calls ESP-IDF's
 code makes into it.
 
 Whenever the PRO core starts — power-on, a machine reset, and a reset of the
@@ -110,7 +110,7 @@ manual's window handlers at `VECBASE`, `j .` at the other vectors, a page of
 rsemu's own helper code past every published symbol, and the tables ESP-IDF
 reads in place (the ESP32's newlib `_ctype_`, the S3's `ets_rom_layout_p`).
 The model is installed on both cores as their native handler
-(`cpu::xtensa::native`, `ExportId::NATIVE_CODE`): an `ILL` at a ROM
+(`rsemu_cpu_xtensa::native`, `ExportId::NATIVE_CODE`): an `ILL` at a ROM
 function's address runs the function natively, reading the arguments of the
 windowed call that got there and returning to its caller. The addresses come
 from Espressif's ROM linker scripts (`components/esp_rom/<chip>/ld/*.ld`,
@@ -131,7 +131,7 @@ Modelled, about 300 entry points across the two ROMs:
 | flash, PSRAM | `esp_rom_spiflash_*` (read off the array; program and erase as SPI NOR frames), `SPI_write_enable`, the S3's `esp_rom_opiflash_*` with the octal PSRAM's mode registers |
 | hashes | `crc32/16/8_le/be`, `esp_crc8`, MD5, `ets_sha_*` (SHA-1/2) |
 | C library | the memory, string, character-class and conversion functions, `qsort`, `div`, `rand`, `itoa`, `strtol` |
-| libgcc | 64-bit integer arithmetic and bit counts, and the `double` and `float` soft-float routines on `crate::float`'s integer IEEE 754 |
+| libgcc | 64-bit integer arithmetic and bit counts, and the `double` and `float` soft-float routines on `rsemu_float`'s integer IEEE 754 |
 | newlib stdio (ESP32) | `__sfp`, `__sinit`, `__swrite/sread/sseek/sclose`, `__sflush_r`, `_fflush_r`, `fflush`, `_fclose_r`, `__swbuf_r`, `strdup`, `getenv`, the non-reentrant `open/read/write/close`, the locks — calling ESP-IDF's syscall table |
 | inflate | `tinfl_decompress` (DEFLATE and zlib, streaming) |
 

@@ -38,8 +38,8 @@
 use alloc::vec::Vec;
 
 use super::{Rom, libc, newlib, printf};
-use crate::cpu::xtensa::asm::Asm;
-use crate::cpu::xtensa::native::NativeCall;
+use rsemu_cpu_xtensa::asm::Asm;
+use rsemu_cpu_xtensa::native::NativeCall;
 
 /// The helper's stack frame.
 pub(super) const FRAME: u32 = 32;

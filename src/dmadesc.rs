@@ -48,11 +48,11 @@
 
 use alloc::vec::Vec;
 
-use crate::core::error::{Error, Result};
-use crate::core::space::{AddressSpace, MemAttrs};
-use crate::core::state::{Sink, Source};
-use crate::core::sync::Mutex;
-use crate::core::value::Width;
+use rsemu_core::error::{Error, Result};
+use rsemu_core::space::{AddressSpace, MemAttrs};
+use rsemu_core::state::{Sink, Source};
+use rsemu_core::sync::Mutex;
+use rsemu_core::value::Width;
 
 /// `DW0[31]`: the DMA owns the buffer.
 pub(crate) const OWNER: u32 = 1 << 31;

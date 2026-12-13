@@ -44,7 +44,7 @@
 //! Each byte raises the byte-done interrupt: `MASTER_TRAN_COMP_INT` (bit 6)
 //! on the ESP32, `BYTE_TRANS_DONE_INT` (bit 4) on the S3.
 //!
-//! **Timing.** The bus is transactional ([`crate::bus::i2c`]): the list runs
+//! **Timing.** The bus is transactional ([`rsemu_bus::i2c`]): the list runs
 //! to its end (or to an empty TX FIFO) inside the write of `TRANS_START`, so
 //! a transfer completes the moment it is started and its interrupts are
 //! pending when the store retires. `TRANS_START` reads back set on the ESP32
@@ -117,7 +117,7 @@
 //! values from ESP-IDF v5.2 `soc/i2c_reg.h` and `soc/i2c_struct.h` for both
 //! parts (Copyright 2015-2022 Espressif Systems (Shanghai) CO LTD,
 //! Apache-2.0), read as data. The bus protocol is NXP UM10204, through
-//! [`crate::bus::i2c`]. No driver, ROM or emulator source of any licence was
+//! [`rsemu_bus::i2c`]. No driver, ROM or emulator source of any licence was
 //! consulted.
 
 use ::core::fmt;
@@ -127,15 +127,15 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::{Block, Chip, IntBits, OutPin, Window, merge};
-use crate::bus::i2c::{Ack, Address, Direction, I2cBus, Transaction, buses};
-use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
-use crate::core::error::{Error, Result};
-use crate::core::props::{Props, ValueKind};
-use crate::core::space::{MemOps, Region, RegionRef};
-use crate::core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use crate::core::sync::{LockRank, Mutex};
-use crate::core::wire::WireSource;
-use crate::machine::Instance;
+use rsemu_bus::i2c::{Ack, Address, Direction, I2cBus, Transaction, buses};
+use rsemu_core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
+use rsemu_core::error::{Error, Result};
+use rsemu_core::machine::Instance;
+use rsemu_core::props::{Props, ValueKind};
+use rsemu_core::space::{MemOps, Region, RegionRef};
+use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
+use rsemu_core::sync::{LockRank, Mutex};
+use rsemu_core::wire::WireSource;
 
 /// The class name.
 pub const CLASS_NAME: &str = "esp32.i2c";
@@ -1195,7 +1195,7 @@ impl Instance for I2c {}
 /// # Errors
 ///
 /// If something already claimed the name.
-pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
+pub fn register(registry: &mut rsemu_core::Registry) -> Result<()> {
     registry.add(&CLASS)
 }
 
@@ -1204,14 +1204,14 @@ pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
 /// # Errors
 ///
 /// If the class is already bound.
-pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
+pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     bindings.bind(CLASS_NAME, |props| Ok(Arc::new(I2c::new(props)?)))
 }
 
 /// The validator's view of this class.
 #[must_use]
-pub fn schema() -> crate::machine::validate::ClassSchema {
-    use crate::machine::validate::{ClassSchema, PortDir, PropSchema};
+pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
+    use rsemu_core::machine::validate::{ClassSchema, PortDir, PropSchema};
     ClassSchema::new(CLASS_NAME)
         .prop(PropSchema::new("chip", ValueKind::Str).values(Chip::NAMES))
         .prop(PropSchema::new("bus", ValueKind::Str))

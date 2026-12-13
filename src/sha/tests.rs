@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
 use alloc::vec::Vec;
 
 /// FIPS 180-4 padding of `msg`, for a `block`-byte algorithm.

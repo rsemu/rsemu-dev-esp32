@@ -12,7 +12,7 @@
 //! address — and this module, installed on both cores as their
 //! [`Native`] handler, answers an illegal instruction at a ROM function's
 //! address by doing what the function is *documented* to do and returning to
-//! the caller ([`crate::cpu::xtensa::native`] has the calling convention).
+//! the caller ([`rsemu_cpu_xtensa::native`] has the calling convention).
 //!
 //! # Sources
 //!
@@ -70,13 +70,13 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::Chip;
-use crate::bus::spi::SpiBus;
-use crate::core::error::Result;
-use crate::core::space::{AddressSpace, MemAttrs};
-use crate::core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use crate::core::sync::{LockRank, Mutex};
-use crate::core::value::Width;
-use crate::cpu::xtensa::native::{Native, NativeCall, Outcome};
+use rsemu_bus::spi::SpiBus;
+use rsemu_core::error::Result;
+use rsemu_core::space::{AddressSpace, MemAttrs};
+use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
+use rsemu_core::sync::{LockRank, Mutex};
+use rsemu_core::value::Width;
+use rsemu_cpu_xtensa::native::{Native, NativeCall, Outcome};
 
 /// A modelled ROM function.
 type Func = fn(&Rom, &mut NativeCall<'_, '_>) -> Outcome;

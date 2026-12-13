@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use super::callout::{FRAME, Frame, Kind, Step};
 use super::{PUTC_UART, Rom, read_cstr, sys};
-use crate::cpu::xtensa::native::{NativeCall, Outcome};
+use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
 
 /// Where the variadic arguments come from: an argument index, aligned to an
 /// even pair for a 64-bit value as the windowed ABI aligns it.

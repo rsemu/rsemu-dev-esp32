@@ -2,11 +2,11 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::*;
-use crate::core::space::RamStore;
-use crate::core::value::Width;
-use crate::dev::camera::dvp::{CameraSensor, DvpFrame, DvpTiming};
-use crate::dev::esp32::dmadesc::{OWNER, SUC_EOF};
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::dmadesc::{OWNER, SUC_EOF};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
+use rsemu_core::space::RamStore;
+use rsemu_core::value::Width;
+use rsemu_dev_periph::camera::dvp::{CameraSensor, DvpFrame, DvpTiming};
 
 const RAM: u32 = 0x3ffb_0000;
 
@@ -179,24 +179,26 @@ fn a_snapshot_round_trips_mid_frame() {
 
 #[test]
 fn a_board_captures_a_sensor_frame_into_ram() {
-    use crate::bus::i2c::{Ack, Address, Direction, buses};
-    use crate::core::clock::GlobalTime;
+    use rsemu_bus::i2c::{Ack, Address, Direction, buses};
+    use rsemu_core::clock::GlobalTime;
 
-    let mut options = crate::machine::BuildOptions::new();
-    for s in crate::machine::builtin::schemas() {
+    let mut options = rsemu_core::machine::BuildOptions::new();
+    for s in rsemu_core::machine::builtin::schemas() {
         options.classes.insert(s);
     }
-    for s in crate::dev::esp32::schemas() {
+    for s in crate::schemas() {
         options.classes.insert(s);
     }
-    options.classes.insert(crate::dev::camera::sensor::schema());
-    crate::machine::builtin::bind(&mut options.bindings).unwrap();
-    crate::dev::esp32::bind(&mut options.bindings).unwrap();
-    crate::dev::camera::sensor::bind(&mut options.bindings).unwrap();
-    let mut registry = crate::core::Registry::new();
-    crate::machine::builtin::register(&mut registry).unwrap();
-    crate::dev::esp32::register_classes(&mut registry).unwrap();
-    crate::dev::camera::sensor::register(&mut registry).unwrap();
+    options
+        .classes
+        .insert(rsemu_dev_periph::camera::sensor::schema());
+    rsemu_core::machine::builtin::bind(&mut options.bindings).unwrap();
+    crate::bind(&mut options.bindings).unwrap();
+    rsemu_dev_periph::camera::sensor::bind(&mut options.bindings).unwrap();
+    let mut registry = rsemu_core::Registry::new();
+    rsemu_core::machine::builtin::register(&mut registry).unwrap();
+    crate::register_classes(&mut registry).unwrap();
+    rsemu_dev_periph::camera::sensor::register(&mut registry).unwrap();
     let hosts = Arc::clone(&options.realize.hosts);
 
     let text = concat!(
@@ -210,8 +212,8 @@ fn a_board_captures_a_sensor_frame_into_ram() {
         "  map mem 0x3ff4f000 size 0x1000 = i2s0\n",
         "}\n"
     );
-    let mut machine =
-        crate::machine::build("t.machine", text, &registry, &options).expect("the board builds");
+    let mut machine = rsemu_core::machine::build("t.machine", text, &registry, &options)
+        .expect("the board builds");
     let space = Arc::clone(machine.space("mem").expect("mem"));
     let w = |addr: u32, v: u32| {
         space

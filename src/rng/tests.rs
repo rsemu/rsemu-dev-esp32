@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::snapshot_round_trip;
+use crate::testutil::snapshot_round_trip;
 
 #[test]
 fn reads_draw_a_reproducible_stream_and_a_debug_read_does_not() {

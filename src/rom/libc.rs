@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use super::callout::{Frame, Kind, Step};
 use super::{Func, Rom, read_cstr};
-use crate::cpu::xtensa::native::{NativeCall, Outcome};
+use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
 
 pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
     t.extend_from_slice(&[

@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
 
 // An independent reference: schoolbook arithmetic with binary long
 // division, no Montgomery anywhere.

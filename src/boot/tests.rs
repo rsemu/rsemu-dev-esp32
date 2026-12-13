@@ -44,7 +44,7 @@ fn the_stand_in_has_its_vectors_and_the_one_rom_function() {
 
 #[test]
 fn the_encodings_match_the_manual() {
-    // From the xtensa core's own assembler (`cpu::xtensa::asm`), spelt
+    // From the xtensa core's own assembler (`rsemu_cpu_xtensa::asm`), spelt
     // out: `entry a1, 32`, `wsr.ps a2`, `l32i a3, a3, 0`, `s32i a2, a3,
     // 0`, `callx4 a3`.
     assert_eq!(entry(1, 32), 0x004136);

@@ -5,7 +5,7 @@
 //! "The GCC low-level runtime library" chapter (§4.1 integer, §4.2 soft
 //! float, §4.4 bit operations).
 //!
-//! Floating point goes through `crate::float`'s integer IEEE 754 — never a
+//! Floating point goes through `rsemu_float`'s integer IEEE 754 — never a
 //! host float (ROADMAP §9.1) — in round-to-nearest-even with one positive
 //! default NaN, the environment of libgcc's soft-fp in its default mode.
 //! Conversions to an integer round toward zero, as C's do.
@@ -16,8 +16,8 @@
 use alloc::vec::Vec;
 
 use super::{Func, Rom};
-use crate::cpu::xtensa::native::{NativeCall, Outcome};
-use crate::float::{self, B32, B64, Env, Round};
+use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
+use rsemu_float::{B32, B64, Env, Round};
 
 const ENV: Env = Env::RISCV;
 const TRUNC: Env = Env::RISCV.round(Round::TowardZero);
@@ -303,19 +303,19 @@ fn d2(c: &mut NativeCall<'_, '_>) -> (u64, u64) {
 
 fn adddf3(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = d2(c);
-    done64(c, float::add::<B64>(a, b, ENV).0)
+    done64(c, rsemu_float::add::<B64>(a, b, ENV).0)
 }
 fn subdf3(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = d2(c);
-    done64(c, float::sub::<B64>(a, b, ENV).0)
+    done64(c, rsemu_float::sub::<B64>(a, b, ENV).0)
 }
 fn muldf3(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = d2(c);
-    done64(c, float::mul::<B64>(a, b, ENV).0)
+    done64(c, rsemu_float::mul::<B64>(a, b, ENV).0)
 }
 fn divdf3(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = d2(c);
-    done64(c, float::div::<B64>(a, b, ENV).0)
+    done64(c, rsemu_float::div::<B64>(a, b, ENV).0)
 }
 fn negdf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0);
@@ -334,57 +334,60 @@ fn cmp_result(ord: Option<::core::cmp::Ordering>, unordered: i32) -> u32 {
 /// `__eqdf2`/`__nedf2`: zero exactly when equal and ordered.
 fn eqdf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = d2(c);
-    done32(c, cmp_result(float::compare::<B64>(a, b), 1))
+    done32(c, cmp_result(rsemu_float::compare::<B64>(a, b), 1))
 }
 /// `__gedf2`/`__gtdf2`: the sign of `a - b`, -1 when unordered.
 fn gedf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = d2(c);
-    done32(c, cmp_result(float::compare::<B64>(a, b), -1))
+    done32(c, cmp_result(rsemu_float::compare::<B64>(a, b), -1))
 }
 /// `__ledf2`/`__ltdf2`/`__cmpdf2`: the sign of `a - b`, 1 when unordered.
 fn ledf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = d2(c);
-    done32(c, cmp_result(float::compare::<B64>(a, b), 1))
+    done32(c, cmp_result(rsemu_float::compare::<B64>(a, b), 1))
 }
 fn unorddf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = d2(c);
-    done32(c, u32::from(float::compare::<B64>(a, b).is_none()))
+    done32(c, u32::from(rsemu_float::compare::<B64>(a, b).is_none()))
 }
 fn fixdfsi(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0);
-    done32(c, float::to_signed::<B64>(a, 32, TRUNC).0 as u32)
+    done32(c, rsemu_float::to_signed::<B64>(a, 32, TRUNC).0 as u32)
 }
 fn fixunsdfsi(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0);
-    done32(c, float::to_unsigned::<B64>(a, 32, TRUNC).0 as u32)
+    done32(c, rsemu_float::to_unsigned::<B64>(a, 32, TRUNC).0 as u32)
 }
 fn fixdfdi(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0);
-    done64(c, float::to_signed::<B64>(a, 64, TRUNC).0 as u64)
+    done64(c, rsemu_float::to_signed::<B64>(a, 64, TRUNC).0 as u64)
 }
 fn floatsidf(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = c.arg(0) as i32;
-    done64(c, float::from_signed::<B64>(i64::from(a), 32, ENV).0)
+    done64(c, rsemu_float::from_signed::<B64>(i64::from(a), 32, ENV).0)
 }
 fn floatunsidf(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = c.arg(0);
-    done64(c, float::from_unsigned::<B64>(u64::from(a), 32, ENV).0)
+    done64(
+        c,
+        rsemu_float::from_unsigned::<B64>(u64::from(a), 32, ENV).0,
+    )
 }
 fn floatdidf(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0) as i64;
-    done64(c, float::from_signed::<B64>(a, 64, ENV).0)
+    done64(c, rsemu_float::from_signed::<B64>(a, 64, ENV).0)
 }
 fn floatundidf(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0);
-    done64(c, float::from_unsigned::<B64>(a, 64, ENV).0)
+    done64(c, rsemu_float::from_unsigned::<B64>(a, 64, ENV).0)
 }
 fn extendsfdf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = c.arg(0);
-    done64(c, float::convert::<B32, B64>(u64::from(a), ENV).0)
+    done64(c, rsemu_float::convert::<B32, B64>(u64::from(a), ENV).0)
 }
 fn truncdfsf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0);
-    done32(c, float::convert::<B64, B32>(a, ENV).0 as u32)
+    done32(c, rsemu_float::convert::<B64, B32>(a, ENV).0 as u32)
 }
 
 // ---------------------------------------------------------------------------
@@ -397,19 +400,19 @@ fn f2(c: &mut NativeCall<'_, '_>) -> (u64, u64) {
 
 fn addsf3(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = f2(c);
-    done32(c, float::add::<B32>(a, b, ENV).0 as u32)
+    done32(c, rsemu_float::add::<B32>(a, b, ENV).0 as u32)
 }
 fn subsf3(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = f2(c);
-    done32(c, float::sub::<B32>(a, b, ENV).0 as u32)
+    done32(c, rsemu_float::sub::<B32>(a, b, ENV).0 as u32)
 }
 fn mulsf3(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = f2(c);
-    done32(c, float::mul::<B32>(a, b, ENV).0 as u32)
+    done32(c, rsemu_float::mul::<B32>(a, b, ENV).0 as u32)
 }
 fn divsf3(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = f2(c);
-    done32(c, float::div::<B32>(a, b, ENV).0 as u32)
+    done32(c, rsemu_float::div::<B32>(a, b, ENV).0 as u32)
 }
 fn negsf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = c.arg(0);
@@ -417,54 +420,57 @@ fn negsf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
 }
 fn eqsf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = f2(c);
-    done32(c, cmp_result(float::compare::<B32>(a, b), 1))
+    done32(c, cmp_result(rsemu_float::compare::<B32>(a, b), 1))
 }
 fn gesf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = f2(c);
-    done32(c, cmp_result(float::compare::<B32>(a, b), -1))
+    done32(c, cmp_result(rsemu_float::compare::<B32>(a, b), -1))
 }
 fn lesf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = f2(c);
-    done32(c, cmp_result(float::compare::<B32>(a, b), 1))
+    done32(c, cmp_result(rsemu_float::compare::<B32>(a, b), 1))
 }
 fn unordsf2(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let (a, b) = f2(c);
-    done32(c, u32::from(float::compare::<B32>(a, b).is_none()))
+    done32(c, u32::from(rsemu_float::compare::<B32>(a, b).is_none()))
 }
 fn fixsfsi(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = u64::from(c.arg(0));
-    done32(c, float::to_signed::<B32>(a, 32, TRUNC).0 as u32)
+    done32(c, rsemu_float::to_signed::<B32>(a, 32, TRUNC).0 as u32)
 }
 fn fixunssfsi(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = u64::from(c.arg(0));
-    done32(c, float::to_unsigned::<B32>(a, 32, TRUNC).0 as u32)
+    done32(c, rsemu_float::to_unsigned::<B32>(a, 32, TRUNC).0 as u32)
 }
 fn fixsfdi(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = u64::from(c.arg(0));
-    done64(c, float::to_signed::<B32>(a, 64, TRUNC).0 as u64)
+    done64(c, rsemu_float::to_signed::<B32>(a, 64, TRUNC).0 as u64)
 }
 fn fixunssfdi(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = u64::from(c.arg(0));
-    done64(c, float::to_unsigned::<B32>(a, 64, TRUNC).0)
+    done64(c, rsemu_float::to_unsigned::<B32>(a, 64, TRUNC).0)
 }
 fn floatsisf(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = c.arg(0) as i32;
-    done32(c, float::from_signed::<B32>(i64::from(a), 32, ENV).0 as u32)
+    done32(
+        c,
+        rsemu_float::from_signed::<B32>(i64::from(a), 32, ENV).0 as u32,
+    )
 }
 fn floatunsisf(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = c.arg(0);
     done32(
         c,
-        float::from_unsigned::<B32>(u64::from(a), 32, ENV).0 as u32,
+        rsemu_float::from_unsigned::<B32>(u64::from(a), 32, ENV).0 as u32,
     )
 }
 fn floatdisf(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0) as i64;
-    done32(c, float::from_signed::<B32>(a, 64, ENV).0 as u32)
+    done32(c, rsemu_float::from_signed::<B32>(a, 64, ENV).0 as u32)
 }
 fn floatundisf(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let a = a64(c, 0);
-    done32(c, float::from_unsigned::<B32>(a, 64, ENV).0 as u32)
+    done32(c, rsemu_float::from_unsigned::<B32>(a, 64, ENV).0 as u32)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 //! word of a [`Stream`] seeded from the board's `seed` and this instance's
 //! path ([`derive_seed`]): the machine runs the same way twice, which is the
 //! point of an emulator and exactly what a guest that wants unpredictable
-//! bytes must not rely on (`core::rand`'s contract). A debug read peeks
+//! bytes must not rely on (`rsemu_core::rand`'s contract). A debug read peeks
 //! without drawing. The stream's position is saved and restored.
 
 use ::core::fmt;
@@ -15,14 +15,14 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 
 use super::{Block, Window};
-use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
-use crate::core::error::Result;
-use crate::core::props::{Props, ValueKind};
-use crate::core::rand::{Stream, derive_seed};
-use crate::core::space::{MemOps, Region, RegionRef};
-use crate::core::state::{ChunkReader, ChunkWriter};
-use crate::core::sync::{LockRank, Mutex};
-use crate::machine::Instance;
+use rsemu_core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
+use rsemu_core::error::Result;
+use rsemu_core::machine::Instance;
+use rsemu_core::props::{Props, ValueKind};
+use rsemu_core::rand::{Stream, derive_seed};
+use rsemu_core::space::{MemOps, Region, RegionRef};
+use rsemu_core::state::{ChunkReader, ChunkWriter};
+use rsemu_core::sync::{LockRank, Mutex};
 
 /// The class name.
 pub const CLASS_NAME: &str = "esp32.rng";
@@ -147,7 +147,7 @@ impl Instance for Rng {}
 /// # Errors
 ///
 /// If something already claimed the name.
-pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
+pub fn register(registry: &mut rsemu_core::Registry) -> Result<()> {
     registry.add(&CLASS)
 }
 
@@ -156,14 +156,14 @@ pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
 /// # Errors
 ///
 /// If the class is already bound.
-pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
+pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     bindings.bind(CLASS_NAME, |props| Ok(Arc::new(Rng::new(props)?)))
 }
 
 /// The validator's view of this class.
 #[must_use]
-pub fn schema() -> crate::machine::validate::ClassSchema {
-    use crate::machine::validate::{ClassSchema, PropSchema};
+pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
+    use rsemu_core::machine::validate::{ClassSchema, PropSchema};
     ClassSchema::new(CLASS_NAME)
         .prop(PropSchema::new("seed", ValueKind::Uint))
         .region("")

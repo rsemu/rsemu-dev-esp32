@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::snapshot_round_trip;
+use crate::testutil::snapshot_round_trip;
 use alloc::vec::Vec;
 
 fn hex(s: &str) -> Vec<u8> {

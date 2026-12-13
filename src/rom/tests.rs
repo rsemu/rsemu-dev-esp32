@@ -42,7 +42,7 @@ fn the_helpers_assemble_past_every_symbol() {
 
 #[test]
 fn the_state_round_trips_through_a_snapshot() {
-    use crate::core::state::{MachineShape, Migrations, StateReader, StateWriter};
+    use rsemu_core::state::{MachineShape, Migrations, StateReader, StateWriter};
 
     let rom = Rom::new(Chip::Esp32S3, 384 << 10, Arc::new(SpiBus::new()));
     rom.with_state(|s| {

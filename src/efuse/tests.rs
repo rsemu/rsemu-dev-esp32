@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::snapshot_round_trip;
+use crate::testutil::snapshot_round_trip;
 
 fn mint_with(chip: Chip, fe: bool, sb: bool) -> Efuse {
     Efuse::minted(

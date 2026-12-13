@@ -1,6 +1,6 @@
 use super::*;
-use crate::bus::spi::{Format, SpiSlave};
-use crate::dev::esp32::testutil::snapshot_round_trip;
+use crate::testutil::snapshot_round_trip;
+use rsemu_bus::spi::{Format, SpiSlave};
 
 /// A memory part: just an array on the bus.
 #[derive(Debug)]
@@ -14,8 +14,8 @@ impl SpiSlave for Part {
     fn transfer(&self, _mosi: u32) -> u32 {
         0
     }
-    fn memory(&self) -> Option<crate::bus::spi::MemoryArray> {
-        Some(crate::bus::spi::MemoryArray {
+    fn memory(&self) -> Option<rsemu_bus::spi::MemoryArray> {
+        Some(rsemu_bus::spi::MemoryArray {
             store: Arc::clone(&self.0),
             writable: self.1,
         })
@@ -37,7 +37,7 @@ fn rig(chip: Chip) -> (Cache, Arc<RamStore>, Arc<RamStore>) {
 fn rd(c: &Cache, region: &str, off: u64, attrs: MemAttrs) -> ::core::result::Result<u32, BusError> {
     let r = c.region(region).unwrap();
     let ops = match r.kind() {
-        crate::core::space::RegionKind::Io(ops) => Arc::clone(ops),
+        rsemu_core::space::RegionKind::Io(ops) => Arc::clone(ops),
         _ => unreachable!(),
     };
     let mut b = [0u8; 4];
@@ -82,7 +82,7 @@ fn the_esp32_psram_is_read_write_in_32k_pages() {
     let (c, _, psram) = rig(Chip::Esp32);
     c.set_entry(1152 + 2, 0x10);
     let r = c.region("psram").unwrap();
-    let crate::core::space::RegionKind::Io(ops) = r.kind() else {
+    let rsemu_core::space::RegionKind::Io(ops) = r.kind() else {
         unreachable!()
     };
     ops.write(0x1_0004, &[1, 2, 3, 4], MemAttrs::DEFAULT)
@@ -93,7 +93,7 @@ fn the_esp32_psram_is_read_write_in_32k_pages() {
     // Flash through the cache is read-only.
     c.set_entry(0, 0);
     let d = c.region("drom").unwrap();
-    let crate::core::space::RegionKind::Io(ops) = d.kind() else {
+    let rsemu_core::space::RegionKind::Io(ops) = d.kind() else {
         unreachable!()
     };
     assert!(ops.write(0, &[1], MemAttrs::DEFAULT).is_err());

@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::snapshot_round_trip;
+use crate::testutil::snapshot_round_trip;
 
 #[test]
 fn the_esp32_date_carries_the_eco_bit_and_the_rest_stores() {

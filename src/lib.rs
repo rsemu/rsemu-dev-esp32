@@ -20,7 +20,7 @@
 //! | [`extmem`] | `esp32s3.extmem` | the ESP32-S3's cache control registers: stored, every operation done at once, both caches idle |
 //! | [`gdma`] | `esp32s3.gdma` | the ESP32-S3's general DMA: five RX and five TX channels walking linked-list descriptors, and the [`gdma::GdmaLink`] seam its peripherals push to and pull from |
 //! | [`gpio`] | `esp32.gpio` | GPIO: pins as wires both ways, the output and enable latches, pin interrupts, the matrix's select registers |
-//! | [`i2c`] | `esp32.i2c` | an I2C controller in master mode: the command list, the 32-byte TX/RX FIFOs, the interrupts, on a [`crate::bus::i2c`] bus (both parts) |
+//! | [`i2c`] | `esp32.i2c` | an I2C controller in master mode: the command list, the 32-byte TX/RX FIFOs, the interrupts, on a [`rsemu_bus::i2c`] bus (both parts) |
 //! | [`i2s`] | `esp32.i2s` | the ESP32's I2S0/I2S1 in camera slave mode: DVP frames through the in-link DMA (audio and the out-link are registers only) |
 //! | [`intmatrix`] | `esp32s3.intmatrix` | the interrupt matrix: peripheral sources routed to each core's 32 interrupt inputs (the ESP32's lives in [`dport`]) |
 //! | [`lcdcam`] | `esp32s3.lcd-cam` | the ESP32-S3's LCD_CAM: the DVP camera receiver into the GDMA, with its VSYNC and line interrupts (the LCD side is registers only) |
@@ -58,57 +58,19 @@ extern crate alloc;
 /// Package version of this crate, for recording the build alongside a snapshot.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-// Path-preserving imports (rsemu docs/split/design.md §1.1). The code here
-// moved out of the rsemu monolith and still names `crate::core::…`,
-// `crate::dev::…` and so on; these resolve those paths to the crates that
-// hold them now. Transitional: the paths can be rewritten to the direct form
-// at leisure.
-#[allow(unused_imports)]
-use rsemu_bus as bus;
-#[allow(unused_imports)]
-use rsemu_core as core;
-#[allow(unused_imports)]
-use rsemu_core::host;
-#[allow(unused_imports)]
-use rsemu_core::machine;
-#[allow(unused_imports)]
-use rsemu_float as float;
-#[allow(unused_imports)]
-pub(crate) mod cpu {
-    pub(crate) use rsemu_cpu_xtensa as xtensa;
-}
-#[allow(unused_imports)]
-pub(crate) mod dev {
-    pub(crate) use crate as esp32;
-    pub(crate) use rsemu_core::dev::*;
-    pub(crate) use rsemu_core::dt::fdt;
-    #[cfg(feature = "rsemu-dev-display")]
-    pub(crate) use rsemu_dev_display as display;
-    #[cfg(feature = "rsemu-dev-display")]
-    pub(crate) use rsemu_dev_display::*;
-    pub(crate) use rsemu_dev_periph as periph;
-    pub(crate) use rsemu_dev_periph::*;
-    #[cfg(feature = "rsemu-dev-storage")]
-    pub(crate) use rsemu_dev_storage as storage;
-    #[cfg(feature = "rsemu-dev-storage")]
-    pub(crate) use rsemu_dev_storage::*;
-    #[cfg(feature = "rsemu-dev-usb")]
-    pub(crate) use rsemu_dev_usb as usb;
-}
-
 use ::core::fmt;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::core::error::{BusError, Error, Result};
-use crate::core::hosts::HostKind;
-use crate::core::props::Props;
-use crate::core::sched::{AccessKind, LazyHandle};
-use crate::core::space::{AccessConstraints, MemAttrs, MemOps, MemResult};
-use crate::core::sync::{AtomicU32, AtomicU64, LockRank, Mutex, Ordering};
-use crate::core::wire::{Level, WireSource};
-use crate::machine::validate::ClassSchema;
+use rsemu_core::error::{BusError, Error, Result};
+use rsemu_core::hosts::HostKind;
+use rsemu_core::machine::validate::ClassSchema;
+use rsemu_core::props::Props;
+use rsemu_core::sched::{AccessKind, LazyHandle};
+use rsemu_core::space::{AccessConstraints, MemAttrs, MemOps, MemResult};
+use rsemu_core::sync::{AtomicU32, AtomicU64, LockRank, Mutex, Ordering};
+use rsemu_core::wire::{Level, WireSource};
 
 pub mod aes;
 pub mod anactl;
@@ -175,7 +137,7 @@ impl Chip {
 
     /// Read the `chip` property, defaulting to the ESP32.
     // For the classes both parts share; none in this build reads it yet.
-    pub(crate) fn from_reader(r: &mut crate::core::props::Reader<'_>) -> Result<Chip> {
+    pub(crate) fn from_reader(r: &mut rsemu_core::props::Reader<'_>) -> Result<Chip> {
         let name = r.or_enum("chip", "esp32", Chip::NAMES)?;
         Ok(Chip::from_name(name).unwrap_or(Chip::Esp32))
     }
@@ -486,14 +448,14 @@ pub(crate) fn port_index(port: &str, prefix: &str, limit: usize) -> Option<usize
 pub mod machines;
 
 /// Register the ESP32 family with a
-/// [`Catalog`](crate::machine::Catalog), under the family key `dev-esp32`: its
+/// [`Catalog`](rsemu_core::machine::Catalog), under the family key `dev-esp32`: its
 /// classes, bindings, schemas and snapshot migrations (`docs/split/design.md`
 /// §2.1). A second call is a no-op.
 ///
 /// # Errors
 ///
 /// If another family already claimed one of the classes or migration steps.
-pub fn register(c: &mut crate::machine::Catalog) -> crate::core::Result<()> {
+pub fn register(c: &mut rsemu_core::machine::Catalog) -> rsemu_core::Result<()> {
     c.versioned_family("dev-esp32", crate::VERSION, |c| {
         c.add_classes(register_classes, bind, schemas())?;
         machines::register(c)?;
@@ -506,7 +468,7 @@ pub fn register(c: &mut crate::machine::Catalog) -> crate::core::Result<()> {
 /// # Errors
 ///
 /// If something already claimed one of the names.
-pub fn register_classes(registry: &mut crate::core::Registry) -> Result<()> {
+pub fn register_classes(registry: &mut rsemu_core::Registry) -> Result<()> {
     aes::register(registry)?;
     anactl::register(registry)?;
     boot::register(registry)?;
@@ -540,7 +502,7 @@ pub fn register_classes(registry: &mut crate::core::Registry) -> Result<()> {
 /// # Errors
 ///
 /// If one of the names is already bound.
-pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
+pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     aes::bind(bindings)?;
     anactl::bind(bindings)?;
     boot::bind(bindings)?;

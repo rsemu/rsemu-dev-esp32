@@ -1,6 +1,6 @@
 use super::*;
-use crate::bus::i2c::I2cSlave;
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
+use rsemu_bus::i2c::I2cSlave;
 
 /// A target at 0x50: a register file whose pointer the first byte of a
 /// write sets, auto-incrementing, kept across a STOP.

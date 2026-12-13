@@ -20,8 +20,8 @@
 use alloc::vec::Vec;
 
 use super::{Func, Rom};
-use crate::cpu::xtensa::native::{NativeCall, Outcome};
-use crate::dev::esp32::Chip;
+use crate::Chip;
+use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
 
 pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
     t.extend_from_slice(&[
@@ -105,9 +105,9 @@ pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
 fn s3_ctrl(rom: &Rom, pc: u32) -> u32 {
     let name = rom.funcs.get(&pc).map_or("", |f| f.0);
     let off = if name.contains("ICache") {
-        crate::dev::esp32::extmem::ICACHE_CTRL
+        crate::extmem::ICACHE_CTRL
     } else {
-        crate::dev::esp32::extmem::DCACHE_CTRL
+        crate::extmem::DCACHE_CTRL
     };
     0x600c_4000 + off
 }
@@ -358,7 +358,7 @@ fn count_flash_pages(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
 /// point the entries there — flash page 0 once, at `*page0_page` (0xffff
 /// until it has a home). Returns the next free PSRAM page.
 fn flash_to_spiram(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
-    use crate::bus::spi::ChipSelect;
+    use rsemu_bus::spi::ChipSelect;
     let (bus, mut page, page0) = (c.arg(0), c.arg(2), c.arg(3));
     let mem = |cs| rom.bus().slave(ChipSelect(cs)).and_then(|s| s.memory());
     let (Some(flash), Some(psram)) = (mem(0), mem(1)) else {

@@ -37,7 +37,7 @@ fn lines_fall_due_at_their_data_ends_and_the_next_frame_after_the_blanking() {
     assert_eq!(t.line(1).unwrap().0, &[16, 17, 18, 19]);
     let mut bytes = Vec::new();
     t.save(&mut bytes).unwrap();
-    let back = Timeline::load(&mut crate::core::state::SliceSource::new(&bytes)).unwrap();
+    let back = Timeline::load(&mut rsemu_core::state::SliceSource::new(&bytes)).unwrap();
     assert_eq!(back.next_due(), t.next_due());
     assert_eq!(back.run.unwrap().frame, t.run.unwrap().frame);
 }

@@ -1,8 +1,8 @@
 use super::*;
-use crate::core::space::{RamStore, Region};
 use alloc::sync::Arc;
+use rsemu_core::space::{RamStore, Region};
 
-use crate::core::sync::LockRank;
+use rsemu_core::sync::LockRank;
 
 fn bus() -> AddressSpace {
     let space = AddressSpace::new("mem", 32);

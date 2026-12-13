@@ -1,7 +1,7 @@
 use super::*;
-use crate::bus::spi::{Format, SpiSlave};
-use crate::core::space::{RamStore, Region as SpaceRegion};
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
+use rsemu_bus::spi::{Format, SpiSlave};
+use rsemu_core::space::{RamStore, Region as SpaceRegion};
 
 /// A slave that records what it is sent and answers a counter.
 #[derive(Debug, Default)]

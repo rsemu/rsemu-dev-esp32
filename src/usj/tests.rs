@@ -1,6 +1,6 @@
 use super::*;
-use crate::dev::esp32::testutil::snapshot_round_trip;
-use crate::host::chardev::CharPort;
+use crate::testutil::snapshot_round_trip;
+use rsemu_core::host::chardev::CharPort;
 
 #[test]
 fn bytes_cross_both_ways() {

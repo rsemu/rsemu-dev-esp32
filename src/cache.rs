@@ -39,7 +39,7 @@
 //!
 //! The flash is the `flash.spinor` at chip select 0 on the SPI bus named by
 //! `bus`, the PSRAM the `psram.qspi` at chip select 1, and the cache reads
-//! their arrays directly ([`SpiSlave::memory`](crate::bus::spi::SpiSlave::memory)),
+//! their arrays directly ([`SpiSlave::memory`](rsemu_bus::spi::SpiSlave::memory)),
 //! as a cache line fill does without the frame-level detail. Flash through
 //! the cache is read-only — a store faults — and PSRAM is read-write. An
 //! access through an invalid entry, or past the end of an array, is a bus
@@ -57,7 +57,7 @@
 //! window that is a device on the bus costs a call into it per fetch — and
 //! the bus's topology guard per fetch, which under `parallel` threading both
 //! cores take on every instruction and bounce between them. So each window
-//! is also a **filter** (`core::space::passage`): it publishes, page by
+//! is also a **filter** (`rsemu_core::space::passage`): it publishes, page by
 //! page, where it would read exactly the array and nothing else, and the
 //! processors' caches read the array there themselves. Behind each window is
 //! a small space of its own holding, at each such page's window offset, an
@@ -79,17 +79,17 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::Chip;
-use crate::bus::spi::{ChipSelect, SpiBus, buses};
-use crate::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
-use crate::core::error::{BusError, Error, Result};
-use crate::core::props::{Props, ValueKind};
-use crate::core::space::{
+use rsemu_bus::spi::{ChipSelect, SpiBus, buses};
+use rsemu_core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
+use rsemu_core::error::{BusError, Error, Result};
+use rsemu_core::machine::{BindCtx, Instance};
+use rsemu_core::props::{Props, ValueKind};
+use rsemu_core::space::{
     AccessConstraints, AddressSpace, Clear, Mapping, MappingId, MemAttrs, MemOps, MemResult, Perms,
     RamStore, Region, RegionRef, RequesterId, Transparency,
 };
-use crate::core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use crate::core::sync::{AtomicBool, AtomicU32, AtomicU64, Mutex, Ordering};
-use crate::machine::{BindCtx, Instance};
+use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
+use rsemu_core::sync::{AtomicBool, AtomicU32, AtomicU64, Mutex, Ordering};
 
 /// The ESP32 class's name.
 pub const CLASS_NAME: &str = "esp32.cache";
@@ -951,7 +951,7 @@ impl Instance for Cache {
 /// # Errors
 ///
 /// If something already claimed a name.
-pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
+pub fn register(registry: &mut rsemu_core::Registry) -> Result<()> {
     registry.add(&CLASS)?;
     registry.add(&S3_CLASS)
 }
@@ -961,7 +961,7 @@ pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
 /// # Errors
 ///
 /// If a class is already bound.
-pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
+pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     bindings.bind(CLASS_NAME, |props| Ok(Arc::new(Cache::new_esp32(props)?)))?;
     bindings.bind(S3_CLASS_NAME, |props| {
         Ok(Arc::new(Cache::new_esp32s3(props)?))
@@ -970,8 +970,8 @@ pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
 
 /// The validator's view of both classes.
 #[must_use]
-pub fn schemas() -> Vec<crate::machine::validate::ClassSchema> {
-    use crate::machine::validate::{ClassSchema, PropSchema};
+pub fn schemas() -> Vec<rsemu_core::machine::validate::ClassSchema> {
+    use rsemu_core::machine::validate::{ClassSchema, PropSchema};
     let common = |s: ClassSchema| {
         s.prop(PropSchema::new("bus", ValueKind::Str))
             .prop(PropSchema::new("processors", ValueKind::List))

@@ -7,7 +7,7 @@
 //! valid. As with `st.dcmi`, nothing here watches edges: the receiver's clock
 //! domain *is* the pixel clock (one tick a `PCLK`), and at each frame
 //! boundary it asks the sensor for a [`DvpFrame`] through the named
-//! [`DvpPort`](crate::dev::camera::dvp::DvpPort) and lays it on its own
+//! [`DvpPort`](rsemu_dev_periph::camera::dvp::DvpPort) and lays it on its own
 //! timeline:
 //!
 //! ```text
@@ -32,12 +32,12 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::core::error::{Error, Result};
-use crate::core::sched::{AccessKind, LazyHandle};
-use crate::core::space::MemAttrs;
-use crate::core::state::{Sink, Source};
-use crate::core::sync::{AtomicBool, AtomicU64, LockRank, Mutex, Ordering};
-use crate::dev::camera::dvp::{DvpFrame, DvpTiming};
+use rsemu_core::error::{Error, Result};
+use rsemu_core::sched::{AccessKind, LazyHandle};
+use rsemu_core::space::MemAttrs;
+use rsemu_core::state::{Sink, Source};
+use rsemu_core::sync::{AtomicBool, AtomicU64, LockRank, Mutex, Ordering};
+use rsemu_dev_periph::camera::dvp::{DvpFrame, DvpTiming};
 
 /// `next_frame` while the timeline is stopped, and "no event".
 pub(crate) const NO_EVENT: u64 = u64::MAX;

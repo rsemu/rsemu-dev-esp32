@@ -14,10 +14,10 @@ use alloc::vec::Vec;
 
 use super::printf::{ets_printf, uart_out};
 use super::{Func, PUTC_UART, Rom, address_of};
-use crate::core::space::{AddressSpace, MemAttrs};
-use crate::core::value::Width;
-use crate::cpu::xtensa::native::{NativeCall, Outcome};
-use crate::dev::esp32::Chip;
+use crate::Chip;
+use rsemu_core::space::{AddressSpace, MemAttrs};
+use rsemu_core::value::Width;
+use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
 
 pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
     t.extend_from_slice(&[

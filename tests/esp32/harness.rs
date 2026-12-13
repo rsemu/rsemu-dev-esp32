@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use crate::common::host::display::panel::{PanelScanout, capture};
-use crate::common::host::display::{PixelFormat, Scanout, Surface};
-use crate::common::machine::{Machine, catalog};
+use crate::common::catalog;
 use rsemu_core::clock::GlobalTime;
 use rsemu_core::host::chardev::{CharPort, ports};
+use rsemu_core::host::display::{PixelFormat, Scanout, Surface};
+use rsemu_core::machine::Machine;
 use rsemu_core::space::MemAttrs;
 use rsemu_core::value::Width;
+use rsemu_dev_display::lcd::panel_display::{PanelScanout, capture};
 
 /// Where the app image goes in the flash: the usual first app slot.
 pub(crate) const APP_OFFSET: u32 = 0x1_0000;
@@ -36,8 +37,7 @@ pub(crate) fn board(name: &str, flash: &[u8], size: (u32, u32)) -> Board {
         .with_media("flash", flash);
     capture::install(&mut options).expect("the panel capture");
     let registry = catalog::registry().expect("a registry");
-    let machine = match crate::common::machine::build(entry.name, entry.source, &registry, &options)
-    {
+    let machine = match rsemu_core::machine::build(entry.name, entry.source, &registry, &options) {
         Ok(m) => m,
         Err(e) => panic!("{name} does not build: {e}"),
     };

@@ -25,11 +25,12 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::common::host::display::panel::{PanelScanout, capture};
-use crate::common::host::display::{PixelFormat, Scanout, Surface};
-use crate::common::machine::{Machine, catalog};
+use crate::common::catalog;
 use rsemu_core::clock::GlobalTime;
 use rsemu_core::host::chardev::{CharPort, ports};
+use rsemu_core::host::display::{PixelFormat, Scanout, Surface};
+use rsemu_core::machine::Machine;
+use rsemu_dev_display::lcd::panel_display::{PanelScanout, capture};
 
 fn file(var: &str, name: &str) -> Option<Vec<u8>> {
     let dir = PathBuf::from(std::env::var_os(var)?);
@@ -55,7 +56,7 @@ fn boot(machine: &str, flash: &[u8], size: (u32, u32)) -> Board {
         .with_media("flash", flash);
     capture::install(&mut options).expect("the panel capture");
     let registry = catalog::registry().expect("a registry");
-    let m = crate::common::machine::build(entry.name, entry.source, &registry, &options)
+    let m = rsemu_core::machine::build(entry.name, entry.source, &registry, &options)
         .unwrap_or_else(|e| panic!("{machine} does not build: {e}"));
     Board {
         console: ports::open(&options.realize.hosts, "console").expect("UART0 opened it"),

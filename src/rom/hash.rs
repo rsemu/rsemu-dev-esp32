@@ -19,9 +19,9 @@ use alloc::vec::Vec;
 
 use super::libc::bytes;
 use super::{Func, Rom};
-use crate::cpu::xtensa::native::{NativeCall, Outcome};
-use crate::dev::esp32::Chip;
-use crate::dev::esp32::sha::{sha1_compress, sha256_compress, sha512_compress};
+use crate::Chip;
+use crate::sha::{sha1_compress, sha256_compress, sha512_compress};
+use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
 
 pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
     t.extend_from_slice(&[

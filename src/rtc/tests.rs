@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
 
 fn rtc(chip: Chip) -> RtcCntl {
     let r = RtcCntl::build(chip, Arc::new(ResetCause::default()));

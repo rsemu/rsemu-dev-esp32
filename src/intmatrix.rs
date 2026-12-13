@@ -47,14 +47,14 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::{Block, OutPin, Window, merge, port_index};
-use crate::core::device::{Device, DeviceClass, RealizeCtx, ResetKind, SinkPin};
-use crate::core::error::{Error, Result};
-use crate::core::props::Props;
-use crate::core::space::{MemOps, Region, RegionRef};
-use crate::core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use crate::core::sync::{LockRank, Mutex};
-use crate::core::wire::{FanIn, Level, Resolve, WireId, WireSink, WireSource};
-use crate::machine::Instance;
+use rsemu_core::device::{Device, DeviceClass, RealizeCtx, ResetKind, SinkPin};
+use rsemu_core::error::{Error, Result};
+use rsemu_core::machine::Instance;
+use rsemu_core::props::Props;
+use rsemu_core::space::{MemOps, Region, RegionRef};
+use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
+use rsemu_core::sync::{LockRank, Mutex};
+use rsemu_core::wire::{FanIn, Level, Resolve, WireId, WireSink, WireSource};
 
 /// How many sources the ESP32's matrix has (TRM v5.9 Table 8.3-1).
 pub const ESP32_SOURCES: usize = 69;
@@ -329,10 +329,10 @@ impl IntMatrix {
 
     /// The ports, for a schema.
     pub(crate) fn schema_ports(
-        mut schema: crate::machine::validate::ClassSchema,
+        mut schema: rsemu_core::machine::validate::ClassSchema,
         sources: usize,
-    ) -> crate::machine::validate::ClassSchema {
-        use crate::machine::validate::PortDir;
+    ) -> rsemu_core::machine::validate::ClassSchema {
+        use rsemu_core::machine::validate::PortDir;
         for n in 0..sources {
             schema = schema
                 .port(format!("src{n}"), PortDir::In)
@@ -544,7 +544,7 @@ impl Instance for S3IntMatrix {}
 /// # Errors
 ///
 /// If something already claimed the name.
-pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
+pub fn register(registry: &mut rsemu_core::Registry) -> Result<()> {
     registry.add(&CLASS)
 }
 
@@ -553,14 +553,14 @@ pub fn register(registry: &mut crate::core::Registry) -> Result<()> {
 /// # Errors
 ///
 /// If the class is already bound.
-pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
+pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     bindings.bind(CLASS_NAME, |props| Ok(Arc::new(S3IntMatrix::new(props)?)))
 }
 
 /// The validator's view of this class.
 #[must_use]
-pub fn schema() -> crate::machine::validate::ClassSchema {
-    use crate::machine::validate::ClassSchema;
+pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
+    use rsemu_core::machine::validate::ClassSchema;
     let schema = ClassSchema::new(CLASS_NAME).region("").region("regs");
     IntMatrix::schema_ports(schema, ESP32S3_SOURCES)
 }

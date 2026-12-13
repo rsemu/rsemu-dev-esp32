@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev::esp32::testutil::snapshot_round_trip;
+use crate::testutil::snapshot_round_trip;
 
 #[test]
 fn the_pll_reads_calibrated_and_the_rest_stores() {

@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 
 use super::libc::bytes;
 use super::{Func, Rom};
-use crate::cpu::xtensa::native::{NativeCall, Outcome};
+use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
 
 pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
     t.extend_from_slice(&[("tinfl_decompress", tinfl_decompress as Func)]);
