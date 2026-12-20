@@ -27,7 +27,8 @@
 //! * **address** (`USR_ADDR`): `USR_ADDR_BITLEN + 1` bits of `SPI_ADDR`,
 //!   most significant first. On the ESP32 the register holds the address
 //!   MSB-aligned (the low bits of a short address are unused); on the S3 it
-//!   is the value itself;
+//!   is the value itself. A partial final byte takes its remaining bits
+//!   from the beginning of the dummy phase;
 //! * **dummy** (`USR_DUMMY`): `USR_DUMMY_CYCLELEN + 1` cycles, clocked as
 //!   zero bytes, rounded *down* to whole bytes: the cycles past a whole byte
 //!   are the input-delay compensation ESP-IDF adds at speed (`extra_dummy`,
@@ -568,6 +569,7 @@ impl Shared {
         let mut tx = Vec::new();
         // The dummy phase's bytes and the lines they go out on.
         let mut dummy = None;
+        let mut padding = 0;
         if user & (1 << 31) != 0 {
             let bits = ((user2 >> 28) & 0xf) + 1;
             let value = user2 & 0xffff;
@@ -587,7 +589,11 @@ impl Shared {
             } else {
                 raw
             };
+            // ESP-IDF adds four continuous-read mode bits to a 24-bit
+            // flash address on the ESP32. Keep bit 27 first on the wire.
             let bytes = bits.div_ceil(8);
+            padding = 8 * bytes - bits;
+            let value = value << padding;
             for i in (0..bytes).rev() {
                 tx.push((value >> (8 * i)) as u8);
             }
@@ -610,8 +616,12 @@ impl Shared {
             } else {
                 1
             };
-            let start = tx.len();
-            tx.extend(::core::iter::repeat_n(0u8, (cycles * lines / 8) as usize));
+            // The last partial address byte already carries the first
+            // dummy bits. Clock it at the dummy phase's width so BBh/EBh
+            // consume the correct number of mode clocks.
+            let start = tx.len() - usize::from(padding != 0);
+            let remaining = (cycles * lines).saturating_sub(padding);
+            tx.extend(::core::iter::repeat_n(0u8, (remaining / 8) as usize));
             dummy = Some((start..tx.len(), Lines(lines as u8)));
         }
         let duplex = user & 1 != 0;

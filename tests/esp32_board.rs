@@ -146,3 +146,41 @@ fn only_a_direct_app_gets_the_clock_handoff() {
     assert_eq!(loader.peek(0x3ff4_80b0), 0);
     assert_eq!(loader.peek(0x3ff4_80b4), 0);
 }
+
+#[test]
+fn spi1_reads_dio_and_qio_at_the_requested_address() {
+    use rsemu_core::space::MemAttrs;
+    use rsemu_core::value::Width;
+
+    // Distinct bytes at A and A/16 expose the four-bit shift in #287.
+    let mut flash = vec![0xff; 0x10000];
+    flash[0xa180..0xa184].copy_from_slice(&[0x11, 0x23, 0x45, 0x67]);
+    flash[0x0a18..0x0a1c].copy_from_slice(&[1, 2, 3, 4]);
+    let b = board("esp32", &flash, (135, 240));
+    let mem = b.machine.space("mem").unwrap();
+    let write = |off: u32, v: u32| {
+        mem.write(
+            u64::from(0x3ff4_2000 + off),
+            Width::U32,
+            u64::from(v),
+            MemAttrs::DEFAULT,
+        )
+        .unwrap();
+    };
+    // ESP-IDF puts four mode bits in the 28-bit address and finishes
+    // the mode byte with the first clocks of the dummy phase.
+    for (cmd, ctrl, cycles) in [(0xbb, 1 << 23, 2), (0xbb, 1 << 23, 4), (0xeb, 1 << 24, 5)] {
+        write(0x08, ctrl);
+        write(0x1c, 0xf000_0000);
+        write(0x20, (27 << 26) | (cycles - 1));
+        write(0x24, (7 << 28) | cmd);
+        write(0x04, 0x00a1_80ff);
+        write(0x2c, 31);
+        write(0, 1 << 18);
+        assert_eq!(
+            b.peek(0x3ff4_2080),
+            0x6745_2311,
+            "opcode {cmd:#x}, {cycles} clocks"
+        );
+    }
+}
