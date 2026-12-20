@@ -170,7 +170,7 @@ vector. This path is untested here, for want of a dump this project may use.
 | UART0–2 | `esp32.uart` | same | 128-byte FIFOs on character ports |
 | timer groups | `esp32.timg` | same | two timers (the ESP32's LAC timer too, which `esp_timer` counts with), MWDT, slow-clock calibration |
 | system timer | — | `esp32s3.systimer` | two units, three comparators |
-| GPIO | `esp32.gpio` | same | pins as wires, simple-output routing, pin interrupts |
+| GPIO | `esp32.gpio` | same | pins as wires, simple-output routing, pin interrupts. Disabled and peripheral-routed outputs release the wire. Use `{ pull = "up" }` on keypad nets so released columns idle high. |
 | I2C | `esp32.i2c` | same | master command list |
 | LEDC | `esp32.ledc` | same | registers, a per-channel level for a backlight |
 | camera | `esp32.i2s` (camera mode) | `esp32s3.lcd-cam` + `esp32s3.gdma` | frames from `camera.sensor` into RAM by DMA |

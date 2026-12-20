@@ -10,10 +10,9 @@
 //! * Each pin's output wire `out<n>` carries its `GPIO_OUT` bit while the
 //!   pin is enabled as an output **and** routed to the GPIO output itself —
 //!   `GPIO_FUNCn_OUT_SEL` = 256, "simple GPIO output" (TRM §6.4.3), with
-//!   `OUT_INV_SEL` inverting it. A pin enabled with a peripheral signal
-//!   selected, or not enabled, drives low: peripheral signals are not routed
-//!   through the matrix here (the peripherals that use pins — SPI, I2C,
-//!   UART — are modelled at the transaction level, on their buses).
+//!   `OUT_INV_SEL` inverting it. A disabled output releases the pad. Selecting
+//!   a peripheral also disconnects the GPIO driver. SPI, I2C and UART use
+//!   transaction-level buses here, so those pins are left high impedance.
 //! * `GPIO_IN`/`IN1` read each pin's input wire `in<n>` if one is connected,
 //!   and otherwise read back what the pin drives.
 //! * Pin interrupts: `GPIO_PINn_INT_TYPE` (rising, falling, any edge, low
@@ -47,7 +46,7 @@ use rsemu_core::props::{Props, ValueKind};
 use rsemu_core::space::{MemOps, Region, RegionRef};
 use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
 use rsemu_core::sync::{LockRank, Mutex};
-use rsemu_core::wire::{FanIn, Level, Resolve, WireId, WireSink, WireSource};
+use rsemu_core::wire::{Drive, FanIn, Level, Resolve, WireId, WireSink, WireSource};
 
 /// The class name.
 pub const CLASS_NAME: &str = "esp32.gpio";
@@ -165,28 +164,30 @@ impl State {
         u64::from(self.reg(lo)) | (u64::from(self.reg(hi)) << 32)
     }
 
-    /// What each pin drives (`None` bits are low).
-    fn driven(&self, lay: Layout) -> u64 {
+    /// The masks of GPIO pads actively driving, and of those driving high.
+    fn driven(&self, lay: Layout) -> (u64, u64) {
         let out = self.word(OUT, OUT1);
         let en = self.word(ENABLE, ENABLE1);
-        let mut v = 0u64;
+        let (mut active, mut high) = (0u64, 0u64);
         for n in 0..lay.pins {
             let sel = self.reg(lay.out_sel0 + 4 * n as u32);
             if en & (1 << n) == 0 || sel & 0x1ff != SIMPLE_OUTPUT {
                 continue;
             }
+            active |= 1 << n;
             let bit = (out >> n) & 1 != 0;
             let inv = sel & (1 << 9) != 0;
             if bit != inv {
-                v |= 1 << n;
+                high |= 1 << n;
             }
         }
-        v
+        (active, high)
     }
 
     /// The level each pin reads.
     fn level(&self, lay: Layout) -> u64 {
-        (self.net & self.wired) | (self.driven(lay) & !self.wired)
+        let (_, high) = self.driven(lay);
+        (self.net & self.wired) | (high & !self.wired)
     }
 
     fn pin_cfg(&self, lay: Layout, n: usize) -> u32 {
@@ -256,14 +257,18 @@ impl State {
 impl Shared {
     /// Re-detect, then drive the pins and the interrupt lines. No lock held.
     fn refresh(&self) {
-        let (driven, pro, app) = {
+        let ((active, high), pro, app) = {
             let mut s = self.state.lock();
             s.detect(self.lay);
             let (pro, app) = s.routed(self.chip, self.lay);
             (s.driven(self.lay), pro, app)
         };
         for (n, pin) in self.outs.iter().enumerate() {
-            pin.drive(driven & (1 << n) != 0);
+            if active & (1 << n) != 0 {
+                pin.drive(high & (1 << n) != 0);
+            } else {
+                pin.set_drive(Drive::HiZ);
+            }
         }
         self.irq.drive(pro != 0);
         self.app_irq.drive(app != 0);

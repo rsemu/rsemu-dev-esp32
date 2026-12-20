@@ -70,7 +70,7 @@ use rsemu_core::props::Props;
 use rsemu_core::sched::{AccessKind, LazyHandle};
 use rsemu_core::space::{AccessConstraints, MemAttrs, MemOps, MemResult};
 use rsemu_core::sync::{AtomicU32, AtomicU64, LockRank, Mutex, Ordering};
-use rsemu_core::wire::{Level, WireSource};
+use rsemu_core::wire::{Drive, Level, WireSource};
 
 pub mod aes;
 pub mod anactl;
@@ -254,11 +254,11 @@ impl IntBits {
     }
 }
 
-/// One output wire, driven only when its level changes (or when asked to
+/// One output wire, driven only when its output stage changes (or when asked to
 /// announce).
 pub(crate) struct OutPin {
     source: Mutex<Option<WireSource>>,
-    level: Mutex<Option<bool>>,
+    stage: Mutex<Option<Drive>>,
 }
 
 impl fmt::Debug for OutPin {
@@ -271,7 +271,7 @@ impl Default for OutPin {
     fn default() -> OutPin {
         OutPin {
             source: Mutex::with_rank(LockRank::WIRE, None),
-            level: Mutex::with_rank(LockRank::WIRE, None),
+            stage: Mutex::with_rank(LockRank::WIRE, None),
         }
     }
 }
@@ -280,30 +280,35 @@ impl OutPin {
     /// Connect the wire.
     pub(crate) fn connect(&self, source: WireSource) {
         *self.source.lock() = Some(source);
-        *self.level.lock() = None;
+        self.forget();
     }
 
     /// Drive `high`, if it is not what the wire already carries. Never call
     /// with a register lock held.
     pub(crate) fn drive(&self, high: bool) {
+        self.set_drive(Drive::strong(Level::from_bool(high)));
+    }
+
+    /// Present an output stage, including a released GPIO pad.
+    pub(crate) fn set_drive(&self, drive: Drive) {
         let source = self.source.lock().clone();
         let Some(source) = source else {
             return;
         };
         {
-            let mut level = self.level.lock();
-            if *level == Some(high) {
+            let mut stage = self.stage.lock();
+            if *stage == Some(drive) {
                 return;
             }
-            *level = Some(high);
+            *stage = Some(drive);
         }
-        source.set(Level::from_bool(high));
+        source.drive(drive);
     }
 
     /// Forget what was driven, so the next [`drive`](OutPin::drive) is
     /// delivered whatever it is — an announce, or a snapshot restore.
     pub(crate) fn forget(&self) {
-        *self.level.lock() = None;
+        *self.stage.lock() = None;
     }
 }
 

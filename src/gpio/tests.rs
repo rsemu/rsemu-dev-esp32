@@ -1,6 +1,6 @@
 use super::*;
 use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
-use rsemu_core::wire::{Wire, WireIdAllocator};
+use rsemu_core::wire::{Drive, Pull, Wire, WireIdAllocator};
 
 fn w(g: &Gpio, off: u32, v: u32) {
     Regs(Arc::clone(&g.shared)).write(off, v, !0);
@@ -30,6 +30,75 @@ fn an_enabled_simple_output_drives_its_wire() {
         w(&g, lay.out_sel0 + 4 * 33, 63);
         assert!(!p33.high());
         assert_eq!(g.peek(STRAP), 0x13);
+    }
+}
+
+#[test]
+fn releasing_a_pad_is_distinct_from_driving_low() {
+    for chip in [Chip::Esp32, Chip::Esp32S3] {
+        let g = Gpio::with_chip(chip, 0);
+        let id = WireIdAllocator::new().alloc();
+        let wire = Wire::builder().source(id).resolved(Pull::Up).build_shared();
+        let pad = WireSource::new(wire, id);
+        g.connect("out33", pad.clone()).unwrap();
+        g.announce("");
+        assert_eq!(pad.drive_state(), Drive::HiZ);
+        assert_eq!(pad.net_level(), Level::High);
+        w(&g, ENABLE1 + 4, 2);
+        assert_eq!(pad.drive_state(), Drive::Low);
+        assert_eq!(pad.net_level(), Level::Low);
+        let sel = layout(chip).out_sel0 + 4 * 33;
+        w(&g, sel, 63); // Unmodelled peripheral.
+        assert_eq!(pad.drive_state(), Drive::HiZ);
+        w(&g, sel, SIMPLE_OUTPUT | (1 << 9)); // OUT_INV_SEL
+        assert_eq!(pad.drive_state(), Drive::High);
+        w(&g, ENABLE1 + 8, 2);
+        assert_eq!(pad.drive_state(), Drive::HiZ);
+        w(&g, ENABLE1 + 4, 2);
+        g.reset(ResetKind::Warm);
+        assert_eq!(pad.drive_state(), Drive::HiZ);
+    }
+}
+
+#[test]
+fn a_matrix_key_only_pulls_its_row_low_while_its_column_is_selected() {
+    let g = Gpio::with_chip(Chip::Esp32, 0);
+    let keypad =
+        rsemu_dev_periph::keypad::Keypad::new(&Props::new().with("rows", 1u64).with("cols", 3u64))
+            .unwrap();
+    let ids = WireIdAllocator::new();
+    for (col, pin) in [33, 32, 25].into_iter().enumerate() {
+        let id = ids.alloc();
+        let sink = keypad.sink(&format!("col{col}"), &[id]).unwrap();
+        let wire = Wire::builder()
+            .source(id)
+            .sink(sink.sink, sink.line)
+            .resolved(Pull::Up)
+            .build_shared();
+        g.connect(&format!("out{pin}"), WireSource::new(Arc::clone(&wire), id))
+            .unwrap();
+        wire.refresh();
+    }
+    let id = ids.alloc();
+    let row = g.sink("in21", &[id]).unwrap();
+    let wire = Wire::builder()
+        .source(id)
+        .sink(row.sink, row.line)
+        .resolved(Pull::Up)
+        .build_shared();
+    keypad
+        .connect("row0", WireSource::new(Arc::clone(&wire), id))
+        .unwrap();
+    wire.refresh();
+    g.announce("");
+    keypad.announce("");
+    keypad.keys().set(2, true);
+    let pressed = || g.peek(IN) & (1 << 21) == 0;
+    for (enable, bit) in [(ENABLE1, 1), (ENABLE1, 0), (ENABLE, 25)] {
+        w(&g, enable + 4, 1 << bit);
+        assert_eq!(pressed(), bit == 25);
+        w(&g, enable + 8, 1 << bit);
+        assert!(!pressed());
     }
 }
 
@@ -74,6 +143,19 @@ fn a_snapshot_round_trips() {
     w(&g, ENABLE + 4, 0xff);
     w(&g, OUT, 0x5a);
     let restored = Gpio::with_chip(Chip::Esp32S3, 0x8);
+    let outputs = [0, 1, 8].map(|n| {
+        let source = probe_wire(&Probe::new());
+        restored
+            .connect(&format!("out{n}"), source.clone())
+            .unwrap();
+        source
+    });
+    w(&restored, ENABLE, 1 << 8);
     snapshot_round_trip(&g, &restored, CLASS_NAME, STATE_VERSION);
+    restored.after_load();
     assert_eq!(restored.peek(OUT), 0x5a);
+    assert_eq!(
+        outputs.map(|source| source.drive_state()),
+        [Drive::Low, Drive::High, Drive::HiZ]
+    );
 }
