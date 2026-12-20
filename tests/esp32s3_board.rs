@@ -216,3 +216,53 @@ fn the_efuse_rom_helpers_encode_block3_and_clear_only_the_staging_words() {
     assert_eq!(b.peek(0x6000_71cc), 0x5aa5);
     assert_eq!(b.peek(0x6000_71d8) & 3, 3, "READ_DONE and PGM_DONE");
 }
+
+const DMA: u32 = 0x6003_f000;
+const DESC: u32 = 0x3fc8_8000;
+
+fn write(b: &Board, addr: u32, value: u32) {
+    use rsemu_core::space::MemAttrs;
+    use rsemu_core::value::Width;
+    b.machine
+        .space("mem")
+        .unwrap()
+        .write(
+            u64::from(addr),
+            Width::U32,
+            u64::from(value),
+            MemAttrs::DEFAULT,
+        )
+        .unwrap();
+}
+
+#[test]
+fn aes_uses_the_boards_gdma_in_both_directions() {
+    // FIPS 197 Appendix C.1, in the S3's memory byte order.
+    const AES: u32 = 0x6003_a000;
+    let b = board("esp32s3", &[], (170, 320));
+    for i in 0..4 {
+        write(&b, AES + i * 4, 0x0302_0100 + i * 0x0404_0404);
+        write(&b, DESC + 0x100 + i * 4, 0x3322_1100 + i * 0x4444_4444);
+    }
+    write(&b, DESC, 0xc001_0010); // owner, EOF, length and size 16
+    write(&b, DESC + 4, DESC + 0x100);
+    write(&b, DESC + 8, 0);
+    write(&b, DESC + 16, 0x8000_0010);
+    write(&b, DESC + 20, DESC + 0x200);
+    write(&b, DESC + 24, 0);
+    write(&b, DMA + 0xa8, 6);
+    write(&b, DMA + 0x48, 6);
+    write(&b, DMA + 0x80, (1 << 21) | (DESC & 0xfffff));
+    write(&b, DMA + 0x20, (1 << 22) | ((DESC + 16) & 0xfffff));
+    write(&b, AES + 0x90, 1);
+    write(&b, AES + 0x98, 1);
+    write(&b, AES + 0x48, 1);
+    assert_eq!(b.peek(AES + 0x4c), 2);
+    assert_eq!(b.peek(DESC + 16), 0x4001_0010, "RX returned with EOF");
+    assert_eq!(
+        std::array::from_fn(|i| b.peek(DESC + 0x200 + 4 * i as u32)),
+        [0xd8e0_c469, 0x3004_7b6a, 0x80b7_cdd8, 0x5ac5_b470]
+    );
+    write(&b, AES + 0xb8, 1);
+    assert_eq!(b.peek(AES + 0x4c), 0);
+}

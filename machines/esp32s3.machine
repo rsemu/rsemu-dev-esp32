@@ -130,7 +130,7 @@ machine "esp32s3" {
   object gdma     "esp32s3.gdma" { space = mem }
   object lcdcam   "esp32s3.lcd-cam" { clock = pclk, sensor = "dvp0" }
   object sha      "esp32.sha"  { chip = "esp32s3" }
-  object aes      "esp32.aes"  { chip = "esp32s3" }
+  object aes      "esp32.aes"  { chip = "esp32s3", dma = "gdma" }
   object rsa      "esp32.rsa"  { chip = "esp32s3" }
 
   # -- the board: Jade Plus's display and camera -----------------------------

@@ -1,7 +1,6 @@
 //! The AES accelerator of the ESP32 (`0x3ff01000`) and the ESP32-S3
 //! (`0x6003a000`), one class for both: the `chip` property picks the layout.
-//! One block per start, in the cipher's raw (ECB) form; the cipher itself is
-//! `purecrypto`'s FIPS 197 AES.
+//! Both the CPU and GDMA paths use `purecrypto`'s FIPS 197 AES.
 //!
 //! **ESP32** — TRM v5.9 chapter 14 (AES Accelerator), offsets from
 //! `soc/hwcrypto_reg.h`:
@@ -20,8 +19,8 @@
 //!   value is plain memory order.
 //! * `AES_START` (`0x00`) runs the operation; `AES_IDLE` (`0x04`) reads 1.
 //!
-//! **ESP32-S3** — TRM v1.8 chapter 19 (AES Accelerator), Typical AES mode
-//! (§19.4), offsets from `soc/hwcrypto_reg.h`:
+//! **ESP32-S3** — TRM v1.8 chapter 19 (AES Accelerator), Typical and DMA
+//! modes (§§19.4–19.5), offsets from `soc/hwcrypto_reg.h`:
 //!
 //! * `AES_KEY_0..7` (`0x00`-`0x1c`), `AES_TEXT_IN_0..3` (`0x20`-`0x2c`) and
 //!   the read-only `AES_TEXT_OUT_0..3` (`0x30`-`0x3c`), all in memory byte
@@ -30,21 +29,23 @@
 //!   (4, 6), Table 19.3-2; the reserved values start nothing.
 //! * `AES_TRIGGER` (`0x48`) runs the operation when `AES_DMA_ENABLE`
 //!   (`0x90`) is 0; `AES_STATE` (`0x4c`) reads 0, idle.
-//! * Stored and otherwise inert: `AES_ENDIAN` (`0x44`, in the header and
-//!   absent from the TRM), `AES_IV_MEM` (`0x50`-`0x5f`) and the words after
-//!   it, `AES_DMA_ENABLE`, `AES_BLOCK_MODE`, `AES_BLOCK_NUM`, `AES_INC_SEL`,
-//!   `AES_AAD_BLOCK_NUM`, `AES_REMAINDER_BIT_NUM`, `AES_INT_ENA` and
-//!   `AES_DATE` (`0xb4`); `AES_CONTINUE`, `AES_INT_CLR` and `AES_DMA_EXIT`
-//!   are write-only and do nothing.
+//! * With `AES_DMA_ENABLE` set, `AES_TRIGGER` runs `AES_BLOCK_NUM` blocks
+//!   through the `dma` link (default `"gdma"`, peripheral 6, TX and RX).
+//!   `AES_BLOCK_MODE` selects ECB, CBC, OFB, CTR, CFB8 or CFB128. The next
+//!   chaining value is left in `AES_IV_MEM` (except for ECB). `AES_INC_SEL`
+//!   selects a 32-bit or full-width CTR increment.
+//! * `AES_STATE` reads 1 during DMA and 2 on completion until a 1 is written
+//!   to `AES_DMA_EXIT` (Register 19.11). `AES_INT_ENA` enables the completion
+//!   interrupt and writing 1 to `AES_INT_CLR` clears it.
 //!
-//! **Timing**: a start finishes the block before the write returns, so the
-//! idle/state register never shows the engine working.
+//! **Timing**: transfers run synchronously. Unavailable or short lists
+//! return to idle without signalling completion. Bytes already transferred
+//! through GDMA remain transferred. Synchronous DMA is limited to 32 MiB
+//! per trigger to bound work on circular descriptor lists.
 //!
-//! **Not modelled**: the S3's DMA-AES mode — the block cipher modes
-//! (CBC/OFB/CTR/CFB), GDMA transfers and the completion interrupt that only
-//! that mode raises. A trigger with `AES_DMA_ENABLE` set does nothing, and
-//! `irq` stays low on both parts (the ESP32 block has no interrupt). Nor is
-//! the Digital Signature block that borrows the engine on the S3.
+//! The S3 Digital Signature block's use of this engine is outside this model.
+//! The S3 header's extra registers (`AES_ENDIAN`, `AES_CONTINUE`, AAD,
+//! remainder and date) have no effect on the operation.
 
 use ::core::fmt;
 use alloc::boxed::Box;
@@ -52,6 +53,7 @@ use alloc::sync::Arc;
 
 use purecrypto::cipher::{Aes128, Aes192, Aes256, BlockCipher};
 
+use super::gdma::{self, GdmaLink, Peripheral};
 use super::{Block, Chip, OutPin, Window, merge};
 use rsemu_core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
 use rsemu_core::error::{Error, Result};
@@ -72,6 +74,9 @@ pub const WINDOW_LEN: u64 = 0x1000;
 
 /// Registers modelled: everything below `0x100`.
 const WORDS: usize = 64;
+
+/// One full GDMA external RAM window per synchronous trigger.
+const DMA_BLOCK_LIMIT: u32 = (32 << 20) / 16;
 
 /// ESP32: `AES_START_REG`.
 pub const ESP32_START: u32 = 0x00;
@@ -100,14 +105,23 @@ const S3_ENDIAN: u32 = 0x44;
 pub const S3_TRIGGER: u32 = 0x48;
 /// ESP32-S3: `AES_STATE_REG`.
 pub const S3_STATE: u32 = 0x4c;
+/// ESP32-S3: first word of `AES_IV_MEM`.
+pub const S3_IV_MEM: u32 = 0x50;
 /// ESP32-S3: `AES_DMA_ENABLE_REG`.
 pub const S3_DMA_ENABLE: u32 = 0x90;
-const S3_BLOCK_MODE: u32 = 0x94;
-const S3_INC_SEL: u32 = 0x9c;
+/// ESP32-S3: `AES_BLOCK_MODE_REG`.
+pub const S3_BLOCK_MODE: u32 = 0x94;
+/// ESP32-S3: `AES_BLOCK_NUM_REG`.
+pub const S3_BLOCK_NUM: u32 = 0x98;
+/// ESP32-S3: `AES_INC_SEL_REG`.
+pub const S3_INC_SEL: u32 = 0x9c;
 const S3_CONTINUE: u32 = 0xa8;
-const S3_INT_CLR: u32 = 0xac;
-const S3_INT_ENA: u32 = 0xb0;
-const S3_DMA_EXIT: u32 = 0xb8;
+/// ESP32-S3: `AES_INT_CLR_REG`.
+pub const S3_INT_CLR: u32 = 0xac;
+/// ESP32-S3: `AES_INT_ENA_REG`.
+pub const S3_INT_ENA: u32 = 0xb0;
+/// ESP32-S3: `AES_DMA_EXIT_REG`.
+pub const S3_DMA_EXIT: u32 = 0xb8;
 
 /// A key schedule of any of the three sizes.
 enum Cipher {
@@ -147,6 +161,97 @@ impl Cipher {
             (Cipher::A256(c), false) => c.encrypt_block(block),
             (Cipher::A256(c), true) => c.decrypt_block(block),
         }
+    }
+}
+
+/// Latched on AES_TRIGGER. Block modes follow TRM Table 19.5-1 and
+/// NIST SP 800-38A §§6.1–6.5, B.1. IV bytes are in memory order (§19.5.2).
+struct Dma {
+    cipher: Cipher,
+    decrypt: bool,
+    mode: u32,
+    iv: [u8; 16],
+    full_counter: bool,
+    blocks: u32,
+}
+
+impl Dma {
+    fn transform(&mut self, block: &mut [u8; 16]) {
+        let xor = |dst: &mut [u8; 16], src: &[u8; 16]| {
+            for (byte, key) in dst.iter_mut().zip(src) {
+                *byte ^= key;
+            }
+        };
+        match self.mode {
+            0 => self.cipher.run(self.decrypt, block), // ECB
+            1 if self.decrypt => {
+                // CBC decryption
+                let ciphertext = *block;
+                self.cipher.run(true, block);
+                xor(block, &self.iv);
+                self.iv = ciphertext;
+            }
+            1 => {
+                // CBC encryption
+                xor(block, &self.iv);
+                self.cipher.run(false, block);
+                self.iv = *block;
+            }
+            2 => {
+                // OFB
+                self.cipher.run(false, &mut self.iv);
+                xor(block, &self.iv);
+            }
+            3 => {
+                // CTR
+                let mut stream = self.iv;
+                self.cipher.run(false, &mut stream);
+                xor(block, &stream);
+                let start = if self.full_counter { 0 } else { 12 };
+                for byte in self.iv[start..].iter_mut().rev() {
+                    *byte = byte.wrapping_add(1);
+                    if *byte != 0 {
+                        break;
+                    }
+                }
+            }
+            4 => {
+                // CFB8
+                for byte in block {
+                    let mut stream = self.iv;
+                    self.cipher.run(false, &mut stream);
+                    let input = *byte;
+                    *byte ^= stream[0];
+                    self.iv.copy_within(1.., 0);
+                    self.iv[15] = if self.decrypt { input } else { *byte };
+                }
+            }
+            5 => {
+                // CFB128
+                let input = *block;
+                self.cipher.run(false, &mut self.iv);
+                xor(block, &self.iv);
+                self.iv = if self.decrypt { input } else { *block };
+            }
+            _ => unreachable!("reserved block mode rejected at trigger"),
+        }
+    }
+
+    fn run(&mut self, link: &GdmaLink) -> bool {
+        if !link.rx_armed(Peripheral::AES) {
+            return false;
+        }
+        let mut block = [0; 16];
+        for n in 0..self.blocks {
+            if !link.pull_block(Peripheral::AES, &mut block) {
+                return false;
+            }
+            self.transform(&mut block);
+            if link.push(Peripheral::AES, &block, n + 1 == self.blocks) != block.len() {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -246,28 +351,45 @@ impl State {
         );
     }
 
-    /// S3: `AES_TRIGGER` in Typical mode (§19.4.2).
-    fn s3_trigger(&mut self) {
-        if self.words[(S3_DMA_ENABLE / 4) as usize] & 1 != 0 {
-            // DMA-AES: not modelled.
-            return;
+    /// S3: finish a Typical operation or latch the DMA request.
+    fn s3_trigger(&mut self) -> Option<Dma> {
+        if self.words[(S3_STATE / 4) as usize] != 0 {
+            return None;
         }
         let mode = self.words[(S3_MODE / 4) as usize] & 7;
         let mut key = [0u8; 32];
         gather(self.slice(S3_KEY, 8), 8, true, true, &mut key);
-        let Some((cipher, decrypt)) = Cipher::new(Chip::Esp32S3, mode, &key) else {
-            return;
-        };
+        let (cipher, decrypt) = Cipher::new(Chip::Esp32S3, mode, &key)?;
+        if self.words[(S3_DMA_ENABLE / 4) as usize] & 1 != 0 {
+            let mode = self.words[(S3_BLOCK_MODE / 4) as usize];
+            let blocks = self.words[(S3_BLOCK_NUM / 4) as usize];
+            if mode > 5 || !(1..=DMA_BLOCK_LIMIT).contains(&blocks) {
+                return None;
+            }
+            let mut iv = [0; 16];
+            gather(self.slice(S3_IV_MEM, 4), 4, true, true, &mut iv);
+            self.words[(S3_STATE / 4) as usize] = 1;
+            return Some(Dma {
+                cipher,
+                decrypt,
+                mode,
+                iv,
+                blocks,
+                full_counter: self.words[(S3_INC_SEL / 4) as usize] & 1 != 0,
+            });
+        }
         let mut block = [0u8; 16];
         gather(self.slice(S3_TEXT_IN, 4), 4, true, true, &mut block);
         cipher.run(decrypt, &mut block);
         let t = (S3_TEXT_OUT / 4) as usize;
         scatter(&block, 4, true, true, &mut self.words[t..t + 4]);
+        None
     }
 }
 
 struct Regs {
     chip: Chip,
+    dma: Arc<GdmaLink>,
     state: Mutex<State>,
     irq: OutPin,
 }
@@ -281,9 +403,35 @@ impl fmt::Debug for Regs {
 }
 
 impl Regs {
-    /// Drive `irq`. Only DMA-AES (not modelled) interrupts, so it is low.
+    /// The write-only clear register's backing word holds the pending
+    /// latch in the register snapshot. It always reads as zero.
     fn refresh(&self) {
-        self.irq.drive(false);
+        let s = self.state.lock();
+        let level = self.chip == Chip::Esp32S3
+            && s.words[(S3_INT_CLR / 4) as usize] & s.words[(S3_INT_ENA / 4) as usize] & 1 != 0;
+        drop(s);
+        self.irq.drive(level);
+    }
+
+    fn transfer(&self, mut request: Dma) {
+        // Bus accesses and GDMA interrupt wires can re-enter the device.
+        let done = request.run(&self.dma);
+        let mut s = self.state.lock();
+        if s.words[(S3_STATE / 4) as usize] != 1 {
+            return; // reset during the transfer
+        }
+        if !done {
+            s.words[(S3_STATE / 4) as usize] = 0;
+            return;
+        }
+        if request.mode != 0 {
+            let t = (S3_IV_MEM / 4) as usize;
+            scatter(&request.iv, 4, true, true, &mut s.words[t..t + 4]);
+        }
+        s.words[(S3_STATE / 4) as usize] = 2;
+        s.words[(S3_INT_CLR / 4) as usize] |= s.words[(S3_INT_ENA / 4) as usize] & 1;
+        drop(s);
+        self.refresh();
     }
 }
 
@@ -299,7 +447,7 @@ impl Block for Regs {
             (Chip::Esp32, ESP32_START) => 0,
             (Chip::Esp32, ESP32_IDLE) => 1,
             (Chip::Esp32, 0x44..) => 0,
-            (Chip::Esp32S3, S3_TRIGGER | S3_STATE | S3_CONTINUE | S3_INT_CLR | S3_DMA_EXIT) => 0,
+            (Chip::Esp32S3, S3_TRIGGER | S3_CONTINUE | S3_INT_CLR | S3_DMA_EXIT) => 0,
             _ => s.words[i],
         }
     }
@@ -323,23 +471,37 @@ impl Block for Regs {
             (Chip::Esp32, ESP32_KEY..=0x3c) => !0,
             (Chip::Esp32, _) => return,
             (Chip::Esp32S3, S3_TRIGGER) => {
-                if go {
-                    s.s3_trigger();
+                if go && let Some(request) = s.s3_trigger() {
+                    drop(s);
+                    self.transfer(request);
                 }
                 return;
             }
-            (
-                Chip::Esp32S3,
-                S3_TEXT_OUT..=0x3c | S3_STATE | S3_CONTINUE | S3_INT_CLR | S3_DMA_EXIT,
-            ) => {
+            (Chip::Esp32S3, S3_DMA_EXIT) => {
+                if go && s.words[(S3_STATE / 4) as usize] == 2 {
+                    s.words[(S3_STATE / 4) as usize] = 0;
+                }
                 return;
             }
+            (Chip::Esp32S3, S3_INT_CLR) => {
+                if go {
+                    s.words[i] = 0;
+                    drop(s);
+                    self.refresh();
+                }
+                return;
+            }
+            (Chip::Esp32S3, S3_TEXT_OUT..=0x3c | S3_STATE | S3_CONTINUE) => return,
             (Chip::Esp32S3, S3_MODE | S3_BLOCK_MODE) => 0x7,
             (Chip::Esp32S3, S3_ENDIAN) => 0x3f,
             (Chip::Esp32S3, S3_DMA_ENABLE | S3_INC_SEL | S3_INT_ENA) => 0x1,
             (Chip::Esp32S3, _) => !0,
         };
         s.words[i] = merge(s.words[i], value, mask) & field;
+        if offset == S3_INT_ENA {
+            drop(s);
+            self.refresh();
+        }
     }
 }
 
@@ -361,8 +523,13 @@ impl Aes {
     /// The accelerator of `chip`, out of reset.
     #[must_use]
     pub fn for_chip(chip: Chip) -> Aes {
+        Self::build(chip, Arc::new(GdmaLink::new()))
+    }
+
+    fn build(chip: Chip, dma: Arc<GdmaLink>) -> Aes {
         let regs = Arc::new(Regs {
             chip,
+            dma,
             state: Mutex::with_rank(LockRank::DEVICE, State::reset(chip)),
             irq: OutPin::default(),
         });
@@ -375,16 +542,21 @@ impl Aes {
     }
 
     /// Build one from properties: `chip` (`"esp32"`, the default, or
-    /// `"esp32s3"`).
+    /// `"esp32s3"`) and the S3's optional `dma` link (default `"gdma"`).
     ///
     /// # Errors
     ///
-    /// If `chip` names neither part, or another property was given.
+    /// If the properties are invalid or the link name is already in use
+    /// by another kind of host object.
     pub fn new(props: &Props) -> Result<Aes> {
         let mut r = props.reader();
         let chip = Chip::from_reader(&mut r)?;
+        let name = r.or_str("dma", gdma::DEFAULT_LINK)?;
         r.finish()?;
-        Ok(Aes::for_chip(chip))
+        match chip {
+            Chip::Esp32 => Ok(Aes::for_chip(chip)),
+            Chip::Esp32S3 => Ok(Self::build(chip, gdma::attach(props, name)?)),
+        }
     }
 
     /// Which part this is laid out for.
@@ -404,13 +576,21 @@ impl Aes {
 pub static CLASS: DeviceClass = DeviceClass {
     name: CLASS_NAME,
     version: STATE_VERSION,
-    summary: "ESP32/ESP32-S3 AES accelerator: one AES-128/192/256 block per start, CPU-driven",
-    properties: &[PropertySpec {
-        name: "chip",
-        kind: ValueKind::Str,
-        required: false,
-        summary: "the part's register layout: \"esp32\" (default) or \"esp32s3\"",
-    }],
+    summary: "ESP32/ESP32-S3 AES accelerator with CPU operation and S3 DMA block modes",
+    properties: &[
+        PropertySpec {
+            name: "chip",
+            kind: ValueKind::Str,
+            required: false,
+            summary: "the part's register layout: \"esp32\" (default) or \"esp32s3\"",
+        },
+        PropertySpec {
+            name: "dma",
+            kind: ValueKind::Str,
+            required: false,
+            summary: "ESP32-S3 GDMA link (default gdma)",
+        },
+    ],
     construct: |props| Ok(Box::new(Aes::new(props)?)),
 };
 
@@ -500,6 +680,7 @@ pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
     use rsemu_core::machine::validate::{ClassSchema, PortDir, PropSchema};
     ClassSchema::new(CLASS_NAME)
         .prop(PropSchema::new("chip", ValueKind::Str).values(Chip::NAMES))
+        .prop(PropSchema::new("dma", ValueKind::Str))
         .region("")
         .region("regs")
         .port("irq", PortDir::Out)

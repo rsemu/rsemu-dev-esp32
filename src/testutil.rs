@@ -82,3 +82,5 @@ pub(crate) fn snapshot_round_trip(
         "identical state bytes"
     );
 }
+
+pub(crate) mod dma;

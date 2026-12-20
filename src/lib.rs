@@ -12,7 +12,7 @@
 //!
 //! | Module | Class | Covers |
 //! | --- | --- | --- |
-//! | [`aes`] | `esp32.aes` | the AES accelerator: one AES-128/192/256 block per start, the ESP32's key and text byte orders; the S3's Typical mode |
+//! | [`aes`] | `esp32.aes` | the AES accelerator: CPU-driven AES, the ESP32's key and text byte orders and the S3's GDMA block modes |
 //! | [`anactl`] | `esp32.ana-ctl` | the analog-control registers at `0x6000e000`: `ANA_CONFIG` and the S3's analog I2C master, stored, the BBPLL reading calibrated |
 //! | [`boot`] | `esp32.boot` | the mask ROM's part done in the open: a stand-in ROM, and a direct boot of an app image off the flash |
 //! | [`cache`] | `esp32.cache`, `esp32s3.cache` | the flash and PSRAM caches' MMUs: virtual pages onto the SPI flash and PSRAM arrays |

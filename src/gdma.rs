@@ -798,6 +798,21 @@ impl GdmaLink {
             None => TxChunk::default(),
         }
     }
+
+    /// Fill one accelerator block. The programmed block count determines
+    /// the transfer length, so an intermediate descriptor EOF is allowed.
+    pub(crate) fn pull_block(&self, peri: Peripheral, mut block: &mut [u8]) -> bool {
+        while !block.is_empty() {
+            let chunk = self.pull(peri, block.len());
+            if chunk.data.is_empty() || (chunk.data.len() < block.len() && !chunk.eof) {
+                return false;
+            }
+            let (head, tail) = block.split_at_mut(chunk.data.len());
+            head.copy_from_slice(&chunk.data);
+            block = tail;
+        }
+        true
+    }
 }
 
 /// The link `name` in the build `props` belong to, creating it on first
