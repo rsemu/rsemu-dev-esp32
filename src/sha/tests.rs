@@ -1,5 +1,5 @@
 use super::*;
-use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
+use crate::testutil::{Probe, dma::Board, probe_wire, snapshot_round_trip};
 use alloc::vec::Vec;
 
 /// FIPS 180-4 padding of `msg`, for a `block`-byte algorithm.
@@ -52,10 +52,7 @@ fn s3_hash(sha: &Sha, mode: u32, msg: &[u8], out_bytes: usize) -> Vec<u8> {
         };
         sha.regs.write(reg, 1, !0);
     }
-    (0..16)
-        .flat_map(|i| sha.peek(S3_H + 4 * i).to_le_bytes())
-        .take(out_bytes)
-        .collect()
+    digest(sha, out_bytes)
 }
 
 fn hex(s: &str) -> Vec<u8> {
@@ -188,7 +185,7 @@ fn s3_registers_reset_and_store() {
     // Narrow writes merge into the word.
     sha.regs.write(S3_M, 0xab00, 0xff00);
     assert_eq!(sha.peek(S3_M), 0xab00);
-    // DMA-SHA is not modelled: it starts nothing and raises nothing.
+    // No blocks programmed, so no DMA and no completion.
     sha.regs.write(S3_INT_ENA, 1, !0);
     sha.regs.write(S3_DMA_START, 1, !0);
     assert!(!irq.high());
@@ -223,4 +220,165 @@ fn a_snapshot_round_trips() {
         let want = sha.regs.state.lock().clone();
         assert_eq!(*restored.regs.state.lock(), want);
     }
+}
+
+fn dma_sha(b: &Board, mode: u32) -> Sha {
+    let sha = Sha::build(Chip::Esp32S3, Arc::clone(b.dma.link()));
+    sha.regs.write(S3_MODE, mode, !0);
+    sha
+}
+
+fn digest(sha: &Sha, bytes: usize) -> Vec<u8> {
+    (0..16)
+        .flat_map(|i| sha.peek(S3_H + 4 * i).to_le_bytes())
+        .take(bytes)
+        .collect()
+}
+
+#[test]
+fn s3_dma_hashes_multiple_blocks_in_all_modes() {
+    use purecrypto::hash as h;
+
+    let msg: Vec<u8> = (0..3000).map(|i| (i * 7) as u8).collect();
+    for (mode, expected) in [
+        (0, h::sha1(&msg).to_vec()),
+        (1, h::sha224(&msg).to_vec()),
+        (2, h::sha256(&msg).to_vec()),
+        (3, h::sha384(&msg).to_vec()),
+        (4, h::sha512(&msg).to_vec()),
+        (5, h::sha512_224(&msg).to_vec()),
+        (6, h::sha512_256(&msg).to_vec()),
+        (7, h::sha512_256(&msg).to_vec()),
+    ] {
+        let b = Board::new(7);
+        let sha = dma_sha(&b, mode);
+        let irq = Probe::new();
+        sha.connect("irq", probe_wire(&irq)).unwrap();
+        let size = if mode < 3 { 64 } else { 128 };
+        let padded = pad(&msg, size);
+        b.tx(&[&padded[..37], &padded[37..]]);
+        sha.regs.write(S3_M, 0xfeed_cafe, !0);
+        sha.regs.write(S3_H, 0x1234, !0);
+        sha.regs
+            .write(S3_DMA_BLOCK_NUM, (padded.len() / size) as u32, !0);
+        if mode == 7 {
+            // TRM §18.4.2.2 SHA-512/t starts with a Typical-mode IV calculation.
+            let (string, len) = t_regs(256);
+            sha.regs.write(S3_T_STRING, string, !0);
+            sha.regs.write(S3_T_LENGTH, len, !0);
+            sha.regs.write(S3_START, 1, !0);
+            sha.regs.write(S3_DMA_CONTINUE, 1, !0);
+        } else {
+            sha.regs.write(S3_DMA_START, 1, !0);
+        }
+        assert_eq!(digest(&sha, expected.len()), expected, "SHA_MODE {mode}");
+        assert_eq!(sha.peek(S3_M), 0xfeed_cafe, "DMA leaves SHA_M alone");
+        assert_eq!(sha.peek(S3_BUSY), 0);
+        assert!(!b.dma.link().tx_armed(Peripheral::SHA));
+        sha.regs.write(S3_INT_ENA, 1, !0);
+        assert_eq!(
+            irq.rises(),
+            0,
+            "completion happened with interrupts disabled"
+        );
+    }
+}
+
+#[test]
+fn s3_dma_continues_from_software_restored_h() {
+    // NIST SHA-256 and SHA-512 two-block examples. The first transfer
+    // must consume just one block even when the descriptor offers both.
+    for (mode, msg, size, expected) in [
+        (
+            2,
+            TWO_BLOCK,
+            64,
+            hex("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"),
+        ),
+        (
+            4,
+            TWO_BLOCK_WIDE,
+            128,
+            hex(
+                "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018\
+                 501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909",
+            ),
+        ),
+    ] {
+        let b = Board::new(7);
+        let sha = dma_sha(&b, mode);
+        b.tx(&[&pad(msg, size)]);
+        sha.regs.write(S3_DMA_BLOCK_NUM, 0x41, !0);
+        assert_eq!(sha.peek(S3_DMA_BLOCK_NUM), 1);
+        sha.regs.write(S3_DMA_START, 1, !0);
+        assert!(b.dma.link().tx_armed(Peripheral::SHA));
+        let saved: [u32; 16] = ::core::array::from_fn(|i| sha.peek(S3_H + 4 * i as u32));
+        sha.reset(ResetKind::Warm);
+        sha.regs.write(S3_MODE, mode, !0);
+        for (i, word) in saved.into_iter().enumerate() {
+            sha.regs.write(S3_H + 4 * i as u32, word, !0);
+        }
+        sha.regs.write(S3_DMA_BLOCK_NUM, 1, !0);
+        sha.regs.write(S3_DMA_CONTINUE, 1, !0);
+        assert!(!b.dma.link().tx_armed(Peripheral::SHA));
+        assert_eq!(digest(&sha, expected.len()), expected);
+    }
+}
+
+#[test]
+fn s3_dma_busy_at_eof_and_pending_irq_after_restore() {
+    let b = Board::new(7);
+    let sha = dma_sha(&b, 0);
+    let irq = Probe::new();
+    sha.connect("irq", probe_wire(&irq)).unwrap();
+    let regs = Arc::clone(&sha.regs);
+    let observed = Arc::clone(&irq);
+    let eof = b.on_eof(move || {
+        assert_eq!(regs.read(S3_BUSY, false), 1);
+        assert!(!observed.high());
+    });
+    b.tx(&[&pad(ABC, 64)]);
+    sha.regs.write(S3_INT_ENA, 1, !0);
+    sha.regs.write(S3_DMA_BLOCK_NUM, 1, !0);
+    sha.regs.write(S3_DMA_START, 1, !0);
+    assert_eq!(eof.rises(), 1);
+    assert_eq!(sha.peek(S3_BUSY), 0);
+    assert_eq!(
+        digest(&sha, 20),
+        hex("a9993e364706816aba3e25717850c26c9cd0d89d")
+    );
+    assert_eq!(irq.rises(), 1);
+    assert_eq!(sha.peek(S3_INT_CLEAR), 0);
+    sha.regs.write(S3_INT_CLEAR, 0, !0);
+    assert!(irq.high());
+    let restored = Sha::for_chip(Chip::Esp32S3);
+    let after = Probe::new();
+    restored.connect("irq", probe_wire(&after)).unwrap();
+    snapshot_round_trip(&sha, &restored, CLASS_NAME, STATE_VERSION);
+    assert!(after.high());
+    assert_eq!(digest(&restored, 20), digest(&sha, 20));
+    restored.regs.write(S3_INT_CLEAR, 1, !0);
+    assert!(!after.high());
+    sha.reset(ResetKind::Cold);
+    assert!(!irq.high());
+    assert_eq!(sha.peek(S3_H), 0);
+}
+
+#[test]
+fn s3_dma_short_or_missing_input_never_commits_a_partial_digest() {
+    let b = Board::new(7);
+    let sha = dma_sha(&b, 2);
+    let irq = Probe::new();
+    sha.connect("irq", probe_wire(&irq)).unwrap();
+    sha.regs.write(S3_INT_ENA, 1, !0);
+    sha.regs.write(S3_H, 0x1234, !0);
+    sha.regs.write(S3_DMA_BLOCK_NUM, 2, !0);
+    sha.regs.write(S3_DMA_START, 1, !0);
+    assert_eq!(sha.peek(S3_BUSY), 0);
+    assert_eq!(sha.peek(S3_H), 0x1234);
+    b.tx(&[&[0; 127]]);
+    sha.regs.write(S3_DMA_START, 1, !0);
+    assert_eq!(sha.peek(S3_BUSY), 0);
+    assert_eq!(sha.peek(S3_H), 0x1234);
+    assert_eq!(irq.rises(), 0);
 }

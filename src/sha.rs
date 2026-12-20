@@ -16,8 +16,8 @@
 //!   into `SHA_TEXT_0..` (5, 8, 12 or 16 words), where software reads it
 //!   (§16.3.3). Padding is software's job, as on silicon.
 //!
-//! **ESP32-S3** — TRM v1.8 chapter 18 (SHA Accelerator), Typical SHA mode
-//! (§18.4.2.1), offsets from `soc/hwcrypto_reg.h`:
+//! **ESP32-S3** — TRM v1.8 chapter 18 (SHA Accelerator), Typical and DMA
+//! modes (§18.4.2), offsets from `soc/hwcrypto_reg.h`:
 //!
 //! * `SHA_MODE` (`0x00`) picks one of eight algorithms (Table 18.3-2):
 //!   SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, SHA-512/224, SHA-512/256 and
@@ -35,17 +35,21 @@
 //!   padded string `"SHA-512/t"`, from SHA-512's initial value XORed with
 //!   `0xa5` bytes (§18.4.1.3, FIPS 180-4 §5.3.6) — and leaves it in `SHA_H`;
 //!   the blocks then follow with `CONTINUE`.
-//! * `SHA_BUSY` always reads 0. `SHA_DATE` resets to `0x20190402`.
+//! * `SHA_DMA_START` and `SHA_DMA_CONTINUE` take `SHA_DMA_BLOCK_NUM` blocks
+//!   from the `dma` link (default `"gdma"`, TX peripheral 7). The guest
+//!   supplies all padding. The digest is in `SHA_H` as for the CPU path.
+//!   SHA-512/t uses `SHA_START` to derive its initial value, then
+//!   `SHA_DMA_CONTINUE` for the data (§18.4.2.2).
+//! * `SHA_BUSY` is 1 during DMA. `SHA_INT_ENA` enables the DMA completion
+//!   interrupt and writing 1 to `SHA_INT_CLEAR` clears it. `SHA_DATE`
+//!   resets to `0x20190402`.
 //!
-//! **Timing**: a write that starts an operation finishes it before the write
-//! returns, so `BUSY` is never seen set.
+//! **Timing**: operations finish before the starting write returns. Short
+//! or unavailable lists return to idle without committing a partial digest
+//! or raising a completion interrupt.
 //!
-//! **Not modelled**: the S3's DMA-SHA mode (`SHA_DMA_START`,
-//! `SHA_DMA_CONTINUE`, `SHA_DMA_BLOCK_NUM`) — those registers are stored or
-//! ignored and start nothing — and with it the S3's only interrupt source,
-//! so `irq` stays low on both parts (the ESP32 block has no interrupt at
-//! all). Neither are the HMAC and Digital Signature blocks that borrow the
-//! engine on the S3.
+//! The HMAC and Digital Signature blocks' use of the S3 engine is outside
+//! this model.
 //!
 //! The two parts' byte orders were confirmed against ESP-IDF v5.2's
 //! `hal/esp32/include/hal/sha_ll.h` and `hal/esp32s3/include/hal/sha_ll.h`
@@ -61,6 +65,7 @@ use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 
+use super::gdma::{self, GdmaLink, Peripheral};
 use super::{Block, Chip, OutPin, Window, merge};
 use rsemu_core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
 use rsemu_core::error::{Error, Result};
@@ -93,17 +98,22 @@ pub const S3_MODE: u32 = 0x00;
 pub const S3_T_STRING: u32 = 0x04;
 /// ESP32-S3: `SHA_T_LENGTH_REG`.
 pub const S3_T_LENGTH: u32 = 0x08;
-const S3_DMA_BLOCK_NUM: u32 = 0x0c;
+/// ESP32-S3: `SHA_DMA_BLOCK_NUM_REG`.
+pub const S3_DMA_BLOCK_NUM: u32 = 0x0c;
 /// ESP32-S3: `SHA_START_REG`.
 pub const S3_START: u32 = 0x10;
 /// ESP32-S3: `SHA_CONTINUE_REG`.
 pub const S3_CONTINUE: u32 = 0x14;
 /// ESP32-S3: `SHA_BUSY_REG`.
 pub const S3_BUSY: u32 = 0x18;
-const S3_DMA_START: u32 = 0x1c;
-const S3_DMA_CONTINUE: u32 = 0x20;
-const S3_INT_CLEAR: u32 = 0x24;
-const S3_INT_ENA: u32 = 0x28;
+/// ESP32-S3: `SHA_DMA_START_REG`.
+pub const S3_DMA_START: u32 = 0x1c;
+/// ESP32-S3: `SHA_DMA_CONTINUE_REG`.
+pub const S3_DMA_CONTINUE: u32 = 0x20;
+/// ESP32-S3: `SHA_INT_CLEAR_REG`.
+pub const S3_INT_CLEAR: u32 = 0x24;
+/// ESP32-S3: `SHA_INT_ENA_REG`.
+pub const S3_INT_ENA: u32 = 0x28;
 const S3_DATE: u32 = 0x2c;
 /// ESP32-S3: `SHA_H_0_REG`.
 pub const S3_H: u32 = 0x40;
@@ -607,6 +617,7 @@ impl State {
 
 struct Regs {
     chip: Chip,
+    dma: Arc<GdmaLink>,
     state: Mutex<State>,
     irq: OutPin,
 }
@@ -620,10 +631,51 @@ impl fmt::Debug for Regs {
 }
 
 impl Regs {
-    /// Drive `irq`. Only DMA-SHA (not modelled) raises the S3's interrupt,
-    /// so this is low; kept so the port behaves like every other output.
+    /// Keep the pending latch in the write-only register's backing word
+    /// so it is included in the register snapshot.
     fn refresh(&self) {
-        self.irq.drive(false);
+        let s = self.state.lock();
+        let level = self.chip == Chip::Esp32S3
+            && s.words[(S3_INT_CLEAR / 4) as usize] & s.words[(S3_INT_ENA / 4) as usize] & 1 != 0;
+        drop(s);
+        self.irq.drive(level);
+    }
+
+    fn transfer(&self, cont: bool) {
+        let mut s = self.state.lock();
+        let blocks = s.words[(S3_DMA_BLOCK_NUM / 4) as usize] & 0x3f;
+        let alg = Alg::from_mode(s.words[(S3_MODE / 4) as usize]);
+        if blocks == 0 || s.words[(S3_BUSY / 4) as usize] != 0 {
+            return;
+        }
+        // SHA-512/t starts with a CPU SHA_START to initialize SHA_H.
+        if alg == Alg::Sha512T && !cont {
+            return;
+        }
+        let mut h = if cont { s.s3_state(alg) } else { alg.iv() };
+        s.words[(S3_BUSY / 4) as usize] = 1;
+        drop(s);
+
+        // GDMA masters the bus and drives interrupt wires synchronously,
+        // so it must be able to read SHA_BUSY during each pull.
+        let mut buf = [0; 128];
+        let block = &mut buf[..if alg.wide() { 128 } else { 64 }];
+        for _ in 0..blocks {
+            if !self.dma.pull_block(Peripheral::SHA, block) {
+                self.state.lock().words[(S3_BUSY / 4) as usize] = 0;
+                return;
+            }
+            alg.compress(&mut h, block);
+        }
+        let mut s = self.state.lock();
+        if s.words[(S3_BUSY / 4) as usize] == 0 {
+            return; // reset during the transfer
+        }
+        s.set_s3_state(alg, &h);
+        s.words[(S3_BUSY / 4) as usize] = 0;
+        s.words[(S3_INT_CLEAR / 4) as usize] |= s.words[(S3_INT_ENA / 4) as usize] & 1;
+        drop(s);
+        self.refresh();
     }
 }
 
@@ -645,8 +697,7 @@ impl Block for Regs {
                 }
             }
             Chip::Esp32S3 => match offset {
-                S3_START | S3_CONTINUE | S3_BUSY | S3_DMA_START | S3_DMA_CONTINUE
-                | S3_INT_CLEAR => 0,
+                S3_START | S3_CONTINUE | S3_DMA_START | S3_DMA_CONTINUE | S3_INT_CLEAR => 0,
                 _ => s.words[i],
             },
         }
@@ -658,6 +709,12 @@ impl Block for Regs {
             return;
         }
         let go = value & mask & 1 != 0;
+        if self.chip == Chip::Esp32S3 && matches!(offset, S3_DMA_START | S3_DMA_CONTINUE) {
+            if go {
+                self.transfer(offset == S3_DMA_CONTINUE);
+            }
+            return;
+        }
         let mut s = self.state.lock();
         match self.chip {
             Chip::Esp32 => {
@@ -676,24 +733,28 @@ impl Block for Regs {
                     S3_DMA_BLOCK_NUM => 0x3f,
                     S3_INT_ENA => 0x1,
                     S3_DATE => 0x3fff_ffff,
-                    S3_START => {
-                        if go {
-                            s.s3_run(false);
+                    S3_START | S3_CONTINUE => {
+                        if go && s.words[(S3_BUSY / 4) as usize] == 0 {
+                            s.s3_run(offset == S3_CONTINUE);
                         }
                         return;
                     }
-                    S3_CONTINUE => {
+                    S3_INT_CLEAR => {
                         if go {
-                            s.s3_run(true);
+                            s.words[i] = 0;
+                            drop(s);
+                            self.refresh();
                         }
                         return;
                     }
-                    // DMA-SHA is not modelled; the interrupt it would raise
-                    // is never set, so clearing it is a no-op.
-                    S3_BUSY | S3_DMA_START | S3_DMA_CONTINUE | S3_INT_CLEAR => return,
+                    S3_BUSY => return,
                     _ => !0,
                 };
                 s.words[i] = merge(s.words[i], value, mask) & field;
+                if offset == S3_INT_ENA {
+                    drop(s);
+                    self.refresh();
+                }
             }
         }
     }
@@ -717,8 +778,13 @@ impl Sha {
     /// The accelerator of `chip`, out of reset.
     #[must_use]
     pub fn for_chip(chip: Chip) -> Sha {
+        Self::build(chip, Arc::new(GdmaLink::new()))
+    }
+
+    fn build(chip: Chip, dma: Arc<GdmaLink>) -> Sha {
         let regs = Arc::new(Regs {
             chip,
+            dma,
             state: Mutex::with_rank(LockRank::DEVICE, State::reset(chip)),
             irq: OutPin::default(),
         });
@@ -731,16 +797,21 @@ impl Sha {
     }
 
     /// Build one from properties: `chip` (`"esp32"`, the default, or
-    /// `"esp32s3"`).
+    /// `"esp32s3"`) and the S3's optional `dma` link (default `"gdma"`).
     ///
     /// # Errors
     ///
-    /// If `chip` names neither part, or another property was given.
+    /// If the properties are invalid or the link name is already in use
+    /// by another kind of host object.
     pub fn new(props: &Props) -> Result<Sha> {
         let mut r = props.reader();
         let chip = Chip::from_reader(&mut r)?;
+        let name = r.or_str("dma", gdma::DEFAULT_LINK)?;
         r.finish()?;
-        Ok(Sha::for_chip(chip))
+        match chip {
+            Chip::Esp32 => Ok(Sha::for_chip(chip)),
+            Chip::Esp32S3 => Ok(Self::build(chip, gdma::attach(props, name)?)),
+        }
     }
 
     /// Which part this is laid out for.
@@ -760,13 +831,21 @@ impl Sha {
 pub static CLASS: DeviceClass = DeviceClass {
     name: CLASS_NAME,
     version: STATE_VERSION,
-    summary: "ESP32/ESP32-S3 SHA accelerator: SHA-1, SHA-2 and (S3) SHA-512/t, one block per start",
-    properties: &[PropertySpec {
-        name: "chip",
-        kind: ValueKind::Str,
-        required: false,
-        summary: "the part's register layout: \"esp32\" (default) or \"esp32s3\"",
-    }],
+    summary: "ESP32/ESP32-S3 SHA-1 and SHA-2 accelerator with S3 SHA-512/t and DMA",
+    properties: &[
+        PropertySpec {
+            name: "chip",
+            kind: ValueKind::Str,
+            required: false,
+            summary: "the part's register layout: \"esp32\" (default) or \"esp32s3\"",
+        },
+        PropertySpec {
+            name: "dma",
+            kind: ValueKind::Str,
+            required: false,
+            summary: "ESP32-S3 GDMA link (default gdma)",
+        },
+    ],
     construct: |props| Ok(Box::new(Sha::new(props)?)),
 };
 
@@ -866,6 +945,7 @@ pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
     use rsemu_core::machine::validate::{ClassSchema, PortDir, PropSchema};
     ClassSchema::new(CLASS_NAME)
         .prop(PropSchema::new("chip", ValueKind::Str).values(Chip::NAMES))
+        .prop(PropSchema::new("dma", ValueKind::Str))
         .region("")
         .region("regs")
         .port("irq", PortDir::Out)

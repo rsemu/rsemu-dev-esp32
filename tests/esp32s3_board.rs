@@ -266,3 +266,41 @@ fn aes_uses_the_boards_gdma_in_both_directions() {
     write(&b, AES + 0xb8, 1);
     assert_eq!(b.peek(AES + 0x4c), 0);
 }
+
+#[test]
+fn sha_uses_the_boards_gdma_transmit_channel() {
+    const SHA: u32 = 0x6003_b000;
+    let b = board("esp32s3", &[], (170, 320));
+    // NIST SHA-256("abc") with the guest's FIPS 180-4 padding.
+    for i in 0..16 {
+        let word = match i {
+            0 => 0x8063_6261,
+            15 => 0x1800_0000,
+            _ => 0,
+        };
+        write(&b, DESC + 0x100 + 4 * i, word);
+    }
+    write(&b, DESC, 0xc004_0040);
+    write(&b, DESC + 4, DESC + 0x100);
+    write(&b, DESC + 8, 0);
+    write(&b, DMA + 0xa8, 7);
+    write(&b, DMA + 0x80, (1 << 21) | (DESC & 0xfffff));
+    write(&b, SHA, 2);
+    write(&b, SHA + 0x0c, 1);
+    write(&b, SHA + 0x1c, 1);
+    assert_eq!(b.peek(SHA + 0x18), 0);
+    assert_eq!(
+        std::array::from_fn(|i| b.peek(SHA + 0x40 + 4 * i as u32)),
+        [
+            0xbf16_78ba,
+            0xeacf_018f,
+            0xde40_4141,
+            0x2322_ae5d,
+            0xa361_03b0,
+            0x9c7a_1796,
+            0x61ff_10b4,
+            0xad15_00f2
+        ]
+    );
+    assert_ne!(b.peek(DMA + 0x68) & 2, 0, "GDMA OUT_EOF");
+}

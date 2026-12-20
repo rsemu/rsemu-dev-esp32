@@ -73,8 +73,8 @@ cpu-xtensa = ["dep:rsemu-cpu-xtensa", "rsemu-cpu-xtensa/cpu-xtensa", "dep:rsemu-
 # controllers (user transactions, flash commands, DMA), UART0-2 on character
 # ports, the timer groups with their watchdogs, GPIO with pins as wires, the
 # RNG, the S3's system timer and USB Serial/JTAG serial endpoint, the SHA,
-# AES and RSA accelerators (CPU-driven modes and the S3's DMA-AES), the
-# S3's GDMA (the linked-list DMA its peripherals share), the
+# AES and RSA accelerators (including DMA-AES and DMA-SHA on the S3),
+# the S3's GDMA (the linked-list DMA its peripherals share), the
 # cameras -- the S3's LCD_CAM and the ESP32's I2S camera mode, each capturing
 # a `camera.sensor`'s frames into RAM by DMA (so this brings `dev-camera`) --
 # and `esp32.boot`: a stand-in for the mask ROM (none of Espressif's ROM is
