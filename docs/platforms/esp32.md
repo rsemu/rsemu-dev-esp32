@@ -102,6 +102,8 @@ The PRO core starts at a trampoline of rsemu's own that sets the stack and
 has a caller for the overflow handlers to spill. The APP core's trampoline
 calls the address ESP-IDF gives `ets_set_appcpu_boot_addr`, kept in
 `DPORT_APPCPU_CTRL_D` (ESP32) or `SYSTEM_CORE_1_CONTROL_1` (S3).
+It polls the register until it is nonzero. ESP-IDF can release the APP
+core before publishing its entry address, including on a software restart.
 
 ## The ROM model
 

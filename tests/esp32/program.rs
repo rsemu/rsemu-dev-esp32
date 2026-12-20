@@ -746,3 +746,65 @@ pub(crate) fn efuse_user_data() -> Vec<u8> {
         &[(chip.dram, data), (chip.iram, a.finish())],
     )
 }
+
+/// Separate PRO and APP markers. Only the flash loader reinitializes
+/// the first word. The second tracks APP starts outside the image.
+pub(crate) fn restart_image() -> (Vec<u8>, u32) {
+    let chip = ESP32;
+    let mut a = Asm::new(chip.iram);
+    let pool = Pool::new(&mut a, &[chip.dram]);
+    let pro = a.here();
+    pool.ld(&mut a, 2, chip.dram);
+    a.l32i(3, 2, 0);
+    a.addi(3, 3, 1);
+    a.s32i(3, 2, 0);
+    let wait = a.mark();
+    a.j(wait);
+    a.align(4, 0);
+    let app = a.here();
+    pool.ld(&mut a, 2, chip.dram);
+    a.l32i(3, 2, 4);
+    a.addi(3, 3, 1);
+    a.s32i(3, 2, 4);
+    let wait = a.mark();
+    a.j(wait);
+    a.align(4, 0);
+    (
+        build_image(
+            chip.chip_id,
+            pro,
+            &[(chip.iram, a.finish()), (chip.dram, vec![0; 4])],
+        ),
+        app,
+    )
+}
+
+/// Reset PRO from guest code. A second trip through the loader restores
+/// the first DRAM word but keeps the boot count just beyond the segment.
+pub(crate) fn self_reset_image() -> Vec<u8> {
+    let mut a = Asm::new(ESP32.iram);
+    const SOFTWARE_RESET_CPU: u32 = 0x4000_8264;
+    let pool = Pool::new(&mut a, &[ESP32.dram, SOFTWARE_RESET_CPU]);
+    let pro = a.here();
+    pool.ld(&mut a, 2, ESP32.dram);
+    a.l32i(3, 2, 4);
+    a.addi(4, 3, 1);
+    a.s32i(4, 2, 4);
+    let wait = a.label();
+    a.bnez(3, wait);
+    a.s32i(3, 2, 0);
+    pool.ld(&mut a, 8, SOFTWARE_RESET_CPU);
+    a.movi(10, 0);
+    a.callx(2, 8);
+    a.bind(wait);
+    a.j(wait);
+    a.align(4, 0);
+    build_image(
+        ESP32.chip_id,
+        pro,
+        &[
+            (ESP32.iram, a.finish()),
+            (ESP32.dram, 0x1234_5678u32.to_le_bytes().to_vec()),
+        ],
+    )
+}

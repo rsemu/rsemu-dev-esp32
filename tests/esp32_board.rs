@@ -321,3 +321,77 @@ fn iomux_pulls_apply_to_released_unwired_pads_and_survive_restore() {
     assert_eq!(level(&b), ROWS);
     assert_eq!(b.peek(MUX as u32 + 0x28), 1 << 8);
 }
+
+#[test]
+fn after_an_esp_restart_the_app_cpu_waits_for_its_new_entry() {
+    use rsemu_core::space::MemAttrs;
+    use rsemu_core::value::Width;
+
+    const RTC: u32 = 0x3ff4_8000;
+    const STALL: u32 = RTC + 0xac;
+    const BOOT: u32 = 0x3ff0_0038;
+    let (image, app) = program::restart_image();
+    let mut b = board("esp32", &flash_with(&image), (135, 240));
+    let write = |b: &Board, addr: u32, value: u32| {
+        b.machine
+            .space("mem")
+            .unwrap()
+            .write(
+                u64::from(addr),
+                Width::U32,
+                u64::from(value),
+                MemAttrs::DEFAULT,
+            )
+            .unwrap();
+    };
+    b.run_us(1000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32.dram), 1);
+    write(&b, BOOT, app);
+    for &(addr, value) in ESP32.release {
+        write(&b, addr, value);
+    }
+    b.run_us(1000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32.dram + 4), 1);
+
+    // ESP-IDF v5.1.2 esp_restart_noos on core 0. Reset and stall
+    // core 1, clear its entry, then reset both CPUs through RTC_CNTL.
+    let options = b.peek(RTC) & !3;
+    write(&b, ESP32.dram, 0xdead_beef);
+    write(&b, RTC, options | 1 << 4);
+    write(&b, STALL, 0x21 << 20);
+    write(&b, RTC, options | 2);
+    write(&b, BOOT, 0);
+    write(&b, RTC, options | 2 | 1 << 4);
+    write(&b, RTC, options | 2 | 1 << 5);
+    b.run_us(1000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32.dram), 1, "PRO reloaded its data and ran");
+    assert_eq!(b.peek(ESP32.dram + 4), 1, "APP stays stalled");
+
+    // start_other_core unstalls before setting the address. Run the
+    // second CPU in between, when the clock gate is already enabled.
+    write(&b, STALL, 0);
+    write(&b, RTC, options);
+    b.run_us(1000, &mut Vec::new());
+    assert_eq!(
+        b.peek(ESP32.dram + 4),
+        1,
+        "APP must wait for a nonzero entry"
+    );
+    write(&b, BOOT, app);
+    b.run_us(1000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32.dram + 4), 2, "APP started again");
+}
+
+#[test]
+fn pro_software_reset_reenters_the_loader_from_the_rom_call() {
+    let image = program::self_reset_image();
+    for offset in [0x1000, APP_OFFSET] {
+        let mut flash = vec![0xff; offset as usize];
+        flash.extend_from_slice(&image);
+        let mut b = board("esp32", &flash, (135, 240));
+        b.run_us(2_000, &mut Vec::new());
+        assert_eq!(b.peek(ESP32.dram + 4), 2, "boot count at {offset:#x}");
+        assert_eq!(b.peek(ESP32.dram), 0x1234_5678, "data was reloaded");
+        assert_eq!(b.peek(0x3ff4_8034) & 0x3f, 0x0c, "software CPU reset");
+    }
+}

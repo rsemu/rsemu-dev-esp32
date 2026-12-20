@@ -64,7 +64,8 @@
 //! # The APP CPU
 //!
 //! ESP-IDF starts the APP CPU by calling the ROM's `ets_set_appcpu_boot_addr`
-//! and then releasing the core's reset through DPORT (ESP32) or SYSTEM (S3).
+//! and releasing the core through DPORT (ESP32) or SYSTEM (S3). These can
+//! happen in either order. While the register is zero the APP CPU waits.
 //! The APP CPU's reset address points at the trampoline's second half,
 //! which loads `stack-app` and calls the address held in a register:
 //! `DPORT_APPCPU_CTRL_D` (`APPCPU_BOOT_ADDR`) on the ESP32,
@@ -253,6 +254,10 @@ const fn s32i(t: u32, s: u32, off: u32) -> u32 {
 const fn callx4(s: u32) -> u32 {
     (s << 8) | 0xd0
 }
+
+/// `beqz a3, .-6`: BRI12 counts from PC + 4. Skip a null entry
+/// by retrying the preceding L32R and L32I (Xtensa ISA, BEQZ).
+const WAIT_FOR_ENTRY: u32 = (0xff6 << 12) | (3 << 8) | 0x16;
 
 /// `wsr.ps at`.
 const fn wsr_ps(t: u32) -> u32 {
@@ -529,6 +534,10 @@ fn trampoline(p: Part, entry_pc: u32, trap: bool) -> Vec<u8> {
             RSYNC,
             l32r(3, t + app + 12, t + 0x0c),
             l32i(3, 3, 0),
+            // ESP-IDF v5.1.2 start_other_core (esp_system/port/cpu_start.c)
+            // unstalls APP before publishing its address. esp_restart_noos
+            // clears the previous address and can leave its clock enabled.
+            WAIT_FOR_ENTRY,
             callx4(3),
             J_SELF,
         ],
