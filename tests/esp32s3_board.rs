@@ -111,3 +111,15 @@ fn a_snapshot_mid_run_resumes_to_the_same_state() {
     assert_eq!(out_c, out_a);
     assert_eq!(c.frame_hash(), a.frame_hash());
 }
+
+#[test]
+fn the_rom_reads_the_uart_and_usb_boot_print_configuration() {
+    let image = program::rom_calls(ESP32S3, &[0x4000_1f98, 0x4000_1f80, 0x4000_1f8c]);
+    let mut b = board("esp32s3", &flash_with(&image), (170, 320));
+    b.run_us(1_000, &mut Vec::new());
+    let config = b.peek(0x6000_703c);
+    assert_eq!(b.peek(ESP32S3.dram), 1);
+    assert_eq!(b.peek(ESP32S3.dram + 4), (config >> 6) & 3);
+    assert_eq!(b.peek(ESP32S3.dram + 8), (config >> 2) & 1);
+    assert_eq!(b.peek(ESP32S3.dram + 12), (config >> 2) & 1);
+}

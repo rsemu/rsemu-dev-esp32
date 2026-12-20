@@ -77,6 +77,12 @@ pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
         ("gpio_input_get_high", input_get_high),
         ("ets_efuse_get_spiconfig", efuse_spiconfig),
         ("ets_efuse_get_wp_pad", efuse_wp_pad),
+        ("ets_efuse_get_uart_print_control", uart_print_control),
+        ("ets_efuse_usb_print_is_disabled", usb_print_disabled),
+        (
+            "ets_efuse_usb_serial_jtag_print_is_disabled",
+            usb_print_disabled,
+        ),
         ("ets_efuse_read_op", ret_zero),
         ("ets_efuse_read", ret_zero),
         ("rom_i2c_writeReg", i2c_write),
@@ -584,6 +590,21 @@ fn efuse_spiconfig(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
         Chip::Esp32S3 => 0,
     };
     c.ret(v);
+    Outcome::Done
+}
+
+// ESP-IDF's esp32s3/esp_efuse_table.csv puts UART_PRINT_CONTROL at
+// BLOCK0[135:134] and DIS_USB_SERIAL_JTAG_ROM_PRINT at BLOCK0[130].
+// Both are in EFUSE_RD_REPEAT_DATA3_REG on the S3.
+fn uart_print_control(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
+    let config = c.read(0x6000_703c, 4).unwrap_or(0);
+    c.ret((config >> 6) & 3);
+    Outcome::Done
+}
+
+fn usb_print_disabled(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
+    let config = c.read(0x6000_703c, 4).unwrap_or(0);
+    c.ret((config >> 2) & 1);
     Outcome::Done
 }
 
