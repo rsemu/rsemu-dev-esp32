@@ -46,7 +46,7 @@
 # I2S0/1 (camera mode); SHA, AES and RSA; SYSCON; the RNG. On the board: the
 # ST7789 panel, the camera (VSYNC to GPIO 22) and the AXP192.
 #
-# Placeholders, plain `ram` labelled at their map lines: IO_MUX, RTC IO and
+# Placeholders, plain `ram` labelled at their map lines: RTC IO and
 # SENS, which store pad and analog settings this model does not act on; and
 # the radio blocks (Wi-Fi MAC, baseband, BT), which are not here. An access
 # anywhere else is a bus fault; `-p unassigned=read-as-zeros` lets bring-up
@@ -118,7 +118,7 @@ machine "esp32" {
   object rng    "esp32.rng" { seed = seed }
 
   # -- peripherals ---------------------------------------------------------------
-  object gpio  "esp32.gpio" { chip = "esp32" }
+  object gpio  "esp32.gpio" { iomux = iomux, chip = "esp32" }
   object uart0 "esp32.uart" { chip = "esp32", port = console, clock = pump }
   object uart1 "esp32.uart" { chip = "esp32", port = "uart1", clock = pump }
   object uart2 "esp32.uart" { chip = "esp32", port = "uart2", clock = pump }
@@ -158,7 +158,7 @@ machine "esp32" {
   object pmu "xpowers.axp192" { bus = "i2c0", clock = slowclk, acin-mv = 5000, acin-ma = 100 }
 
   # -- placeholders: storage, not models (see the header) ---------------------
-  object iomux "ram" { size = 4K }      # 0x3ff49000: IO_MUX pad configuration
+  object iomux "ram" { size = 4K }      # 0x3ff49000: IO_MUX backing RAM for gpio.iomux
   object rtcio "ram" { size = 1K }      # 0x3ff48400: RTC IO
   object sens  "ram" { size = 1K }      # 0x3ff48800: SENS (ADC, touch, DAC)
   object fe    "ram" { size = 8K }      # 0x3ff45000: radio front end (not here)
@@ -189,7 +189,7 @@ machine "esp32" {
   map mem 0x3ff48000 size 0x400     = rtc
   map mem 0x3ff48400 size 1K        = rtcio
   map mem 0x3ff48800 size 1K        = sens
-  map mem 0x3ff49000 size 4K        = iomux
+  map mem 0x3ff49000 size 4K        = gpio.iomux
   map mem 0x3ff4f000 size 4K        = i2s0
   map mem 0x3ff50000 size 0x100     = uart1
   map mem 0x3ff51000 size 4K        = bt

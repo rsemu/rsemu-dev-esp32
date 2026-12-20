@@ -169,3 +169,20 @@ fn the_rom_reads_the_uart_and_usb_boot_print_configuration() {
     assert_eq!(b.peek(ESP32S3.dram + 8), (config >> 2) & 1);
     assert_eq!(b.peek(ESP32S3.dram + 12), (config >> 2) & 1);
 }
+
+#[test]
+fn iomux_s3_pulls_use_the_linear_pad_map_in_both_gpio_banks() {
+    use rsemu_core::{space::MemAttrs, value::Width};
+    let b = board("esp32s3", &[], (170, 320));
+    let mem = b.machine.space("mem").unwrap();
+    for pin in [21, 48] {
+        let addr = 0x6000_9004 + 4 * pin;
+        mem.write(addr, Width::U32, 1 << 8, MemAttrs::DEFAULT)
+            .unwrap();
+        let input = 0x6000_403c + 4 * (pin as u32 / 32);
+        assert_ne!(b.peek(input) & (1 << (pin % 32)), 0);
+        mem.write(addr, Width::U32, 1 << 7, MemAttrs::DEFAULT)
+            .unwrap();
+        assert_eq!(b.peek(input) & (1 << (pin % 32)), 0);
+    }
+}

@@ -14,7 +14,8 @@
 //!   a peripheral also disconnects the GPIO driver. SPI, I2C and UART use
 //!   transaction-level buses here, so those pins are left high impedance.
 //! * `GPIO_IN`/`IN1` read each pin's input wire `in<n>` if one is connected,
-//!   and otherwise read back what the pin drives.
+//!   and otherwise read back the driven level. An unwired pin with its
+//!   driver disabled reads the IO_MUX pull when the board provides one.
 //! * Pin interrupts: `GPIO_PINn_INT_TYPE` (rising, falling, any edge, low
 //!   level, high level) sets the pin's bit in `GPIO_STATUS`/`STATUS1`;
 //!   `STATUS_W1TS`/`W1TC` set and clear it, and a level type sets it again
@@ -28,15 +29,18 @@
 //! * The input select registers, the pad drivers and everything else are
 //!   stored.
 //!
-//! IO_MUX, which picks each pad's function, is not modelled here: the
-//! machine files map its window as plain storage, since a pin's behaviour in
-//! this model depends only on the GPIO matrix's registers above.
+//! The optional `iomux` link names a 4 KiB RAM holding the pad registers.
+//! Map `gpio.iomux` to that window. Function selection, sleep pulls and
+//! drive strength remain stored. Wired inputs use their resolved net.
 
+mod iomux;
 use ::core::fmt;
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use rsemu_core::space::RegionKind;
 
 use super::{Block, Chip, OutPin, Window, merge, port_index};
 use rsemu_core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind, SinkPin};
@@ -117,6 +121,8 @@ struct State {
     net: u64,
     /// Which pins have an input wire.
     wired: u64,
+    /// Derived from IO_MUX after reset, restore and pad writes.
+    pull_up: u64,
     /// Levels last seen, for edges.
     last: u64,
 }
@@ -152,6 +158,7 @@ impl State {
             regs,
             net: 0,
             wired: 0,
+            pull_up: 0,
             last: 0,
         }
     }
@@ -186,8 +193,9 @@ impl State {
 
     /// The level each pin reads.
     fn level(&self, lay: Layout) -> u64 {
-        let (_, high) = self.driven(lay);
-        (self.net & self.wired) | (high & !self.wired)
+        let (active, high) = self.driven(lay);
+        let local = high | (self.pull_up & !active);
+        (self.net & self.wired) | (local & !self.wired)
     }
 
     fn pin_cfg(&self, lay: Layout, n: usize) -> u32 {
@@ -356,6 +364,7 @@ impl WireSink for InputPin {
 pub struct Gpio {
     shared: Arc<Shared>,
     region: RegionRef,
+    iomux: Option<(String, Arc<iomux::Pads>)>,
 }
 
 impl fmt::Debug for Gpio {
@@ -386,7 +395,11 @@ impl Gpio {
             WINDOW_LEN,
             Arc::new(Window::new(Arc::new(Regs(Arc::clone(&shared))))) as Arc<dyn MemOps>,
         ));
-        Gpio { shared, region }
+        Gpio {
+            shared,
+            region,
+            iomux: None,
+        }
     }
 
     /// Build one from properties: `chip` and `strap` (what `GPIO_STRAP`
@@ -401,8 +414,19 @@ impl Gpio {
         let mut r = props.reader();
         let chip = Chip::from_reader(&mut r)?;
         let strap = r.or_range("strap", 0x13u64, 0..=0xffff)? as u32;
+        let path = r.optional_link("iomux")?.map(ToString::to_string);
         r.finish()?;
-        Ok(Gpio::with_chip(chip, strap))
+        let mut gpio = Gpio::with_chip(chip, strap);
+        gpio.iomux = path.map(|path| {
+            (
+                path,
+                Arc::new(iomux::Pads {
+                    shared: Arc::clone(&gpio.shared),
+                    ram: Mutex::new(None),
+                }),
+            )
+        });
+        Ok(gpio)
     }
 
     /// How many pins.
@@ -431,6 +455,12 @@ pub static CLASS: DeviceClass = DeviceClass {
             summary: "the register layout: `esp32` (default) or `esp32s3`",
         },
         PropertySpec {
+            name: "iomux",
+            kind: ValueKind::Link,
+            required: false,
+            summary: "backing RAM for the optional IO_MUX pad register window",
+        },
+        PropertySpec {
             name: "strap",
             kind: ValueKind::Uint,
             required: false,
@@ -449,20 +479,29 @@ impl Device for Gpio {
         Ok(())
     }
 
-    fn reset(&self, _kind: ResetKind) {
+    fn reset(&self, kind: ResetKind) {
         {
             let mut s = self.shared.state.lock();
             let (net, wired) = (s.net, s.wired);
+            let pull_up = if kind.is_power_on() { 0 } else { s.pull_up };
             *s = State::reset(self.shared.chip, self.shared.strap);
             s.net = net;
             s.wired = wired;
+            s.pull_up = pull_up;
             s.last = s.level(self.shared.lay);
         }
         self.shared.refresh();
     }
 
     fn region(&self, name: &str) -> Option<RegionRef> {
-        matches!(name, "" | "regs").then(|| Arc::clone(&self.region))
+        match name {
+            "" | "regs" => Some(Arc::clone(&self.region)),
+            "iomux" => self
+                .iomux
+                .as_ref()
+                .map(|(_, pads)| Arc::new(Region::io("esp32.iomux", 4096, pads.clone()))),
+            _ => None,
+        }
     }
 
     fn sink(&self, port: &str, sources: &[WireId]) -> Option<SinkPin> {
@@ -545,17 +584,41 @@ impl Device for Gpio {
     }
 
     fn after_load(&self) {
+        let bias = self
+            .iomux
+            .as_ref()
+            .and_then(|(_, pads)| pads.bias().ok())
+            .unwrap_or(0);
         // The input wires have been delivered again; edges between the saved
         // levels and theirs are not edges.
         {
             let mut s = self.shared.state.lock();
+            s.pull_up = bias;
             s.last = s.level(self.shared.lay);
         }
         self.shared.refresh();
     }
 }
 
-impl Instance for Gpio {}
+impl Instance for Gpio {
+    fn bind(&self, ctx: &rsemu_core::machine::BindCtx<'_>) -> Result<()> {
+        if let Some((path, pads)) = &self.iomux {
+            let region = ctx.region(path, "")?;
+            match region.kind() {
+                RegionKind::Ram(ram) if ram.len() == 4096 => {
+                    *pads.ram.lock() = Some(Arc::clone(ram));
+                }
+                _ => {
+                    return Err(Error::Config {
+                        at: ctx.path().to_string(),
+                        message: format!("iomux requires 4 KiB of RAM at {path}"),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Add [`CLASS`] to a registry.
 ///
@@ -583,7 +646,9 @@ pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
         .prop(PropSchema::new("chip", ValueKind::Str).values(Chip::NAMES))
         .prop(PropSchema::new("strap", ValueKind::Uint).range(0, 0xffff))
         .region("")
+        .prop(PropSchema::new("iomux", ValueKind::Link))
         .region("regs")
+        .region("iomux")
         .port("irq", PortDir::Out)
         .port("app-irq", PortDir::Out);
     for n in 0..49 {

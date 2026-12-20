@@ -284,3 +284,40 @@ fn task_cleanup_closes_its_own_streams_through_the_rom() {
     assert_eq!(b.peek(files + 3 * 104 + 12), 4);
     assert_eq!(b.peek(local + 12), 0);
 }
+
+#[test]
+fn iomux_pulls_apply_to_released_unwired_pads_and_survive_restore() {
+    use rsemu_core::{space::MemAttrs, value::Width};
+    const GPIO: u64 = 0x3ff4_4000;
+    const MUX: u64 = 0x3ff4_9000;
+    const ROWS: u32 = (1 << 21) | (1 << 26) | (1 << 27);
+    let mut b = board("esp32", &[], (135, 240));
+    let write = |b: &Board, addr, width, data| {
+        b.machine
+            .space("mem")
+            .unwrap()
+            .write(addr, width, data, MemAttrs::DEFAULT)
+            .unwrap();
+    };
+    let level = |b: &Board| b.peek(GPIO as u32 + 0x3c) & ROWS;
+    assert_eq!(level(&b), 0);
+    // GPIO21, GPIO26 and GPIO27 have non-consecutive pad registers.
+    for off in [0x7c, 0x28, 0x2c] {
+        write(&b, MUX + off + 1, Width::U8, 1);
+    }
+    assert_eq!(level(&b), ROWS);
+    let saved = b.machine.save().unwrap();
+    write(&b, GPIO + 0x24, Width::U32, 1 << 21);
+    assert_eq!(level(&b), ROWS & !(1 << 21));
+    write(&b, GPIO + 0x28, Width::U32, 1 << 21);
+    assert_eq!(level(&b), ROWS);
+    write(&b, MUX + 0x28, Width::U32, 1 << 7);
+    assert_eq!(level(&b), ROWS & !(1 << 26));
+    write(&b, GPIO + 0x08, Width::U32, 1 << 26);
+    write(&b, GPIO + 0x24, Width::U32, 1 << 26);
+    assert_eq!(level(&b), ROWS);
+    write(&b, MUX + 0x2c, Width::U32, 0);
+    b.machine.load(&saved).unwrap();
+    assert_eq!(level(&b), ROWS);
+    assert_eq!(b.peek(MUX as u32 + 0x28), 1 << 8);
+}

@@ -38,7 +38,7 @@
 # that programs the MSPI's octal timing and reads the PSRAM's mode registers
 # through SPI1 sees a QSPI part's answers.
 #
-# Placeholders, plain `ram` labelled at their map lines: IO_MUX, RTC IO,
+# Placeholders, plain `ram` labelled at their map lines: RTC IO,
 # APB_SARADC, the permission controller, the HMAC and Digital Signature blocks,
 # the USB PHY wrapper and the radio (not here); and on the board, the power
 # management MCU's I2C registers (below). An access anywhere else is a bus
@@ -110,7 +110,7 @@ machine "esp32s3" {
   object rng    "esp32.rng" { seed = seed }
 
   # -- peripherals ---------------------------------------------------------------
-  object gpio     "esp32.gpio" { chip = "esp32s3", strap = 0x8 }
+  object gpio     "esp32.gpio" { iomux = iomux, chip = "esp32s3", strap = 0x8 }
   object uart0    "esp32.uart" { chip = "esp32s3", port = console, clock = pump }
   object uart1    "esp32.uart" { chip = "esp32s3", port = "uart1", clock = pump }
   object uart2    "esp32.uart" { chip = "esp32s3", port = "uart2", clock = pump }
@@ -166,7 +166,7 @@ machine "esp32s3" {
   object usbotg    "usb.dwc2" { clock = usbclk, bus = "usb", variant = "esp32s3", space = mem }
 
   # -- placeholders: storage, not models (see the header) ---------------------
-  object iomux     "ram" { size = 4K }    # 0x60009000: IO_MUX pad configuration
+  object iomux     "ram" { size = 4K }    # 0x60009000: IO_MUX backing RAM for gpio.iomux
   object rtcio     "ram" { size = 1K }    # 0x60008400: RTC IO
   object sensitive "ram" { size = 4K }    # 0x600c1000: the permission controller
   object hmac      "ram" { size = 4K }    # 0x6003e000: HMAC (not here)
@@ -208,7 +208,7 @@ machine "esp32s3" {
   map mem 0x60008000 size 0x400     = rtc
   map mem 0x60008400 size 1K        = rtcio
   map mem 0x60008800 size 1K        = sens
-  map mem 0x60009000 size 4K        = iomux
+  map mem 0x60009000 size 4K        = gpio.iomux
   map mem 0x6000e000 size 0x100     = anactl
   map mem 0x60010000 size 0x100     = uart1
   map mem 0x60011000 size 4K        = bt

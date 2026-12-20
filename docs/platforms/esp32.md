@@ -171,7 +171,7 @@ vector. This path is untested here, for want of a dump this project may use.
 | timer groups | `esp32.timg` | same | two timers (the ESP32's LAC timer too, which `esp_timer` counts with), MWDT, slow-clock calibration |
 | system timer | — | `esp32s3.systimer` | two units, three comparators |
 | SENS | storage | `esp32s3.sens` | RTC single conversions on ADC1 and ADC2 at `0x60008800` |
-| GPIO | `esp32.gpio` | same | pins as wires, simple-output routing, pin interrupts. Disabled and peripheral-routed outputs release the wire. Use `{ pull = "up" }` on keypad nets so released columns idle high. |
+| GPIO | `esp32.gpio` | same | pins as wires, simple-output routing, pin interrupts. Disabled and peripheral-routed outputs release the wire. An unwired input follows the IO_MUX pull-up or pull-down. Use `{ pull = "up" }` on keypad nets so released columns idle high. |
 | I2C | `esp32.i2c` | same | master command list |
 | LEDC | `esp32.ledc` | same | registers, a per-channel level for a backlight |
 | camera | `esp32.i2s` (camera mode) | `esp32s3.lcd-cam` + `esp32s3.gdma` | frames from `camera.sensor` into RAM by DMA |
@@ -275,7 +275,7 @@ of Jade's source is read.
   `replace object sens "esp32s3.sens" { adc1-raw = [0, 2048] }` gives
   ADC1 channel 1 a midscale reading when software selects that pad.
   Attenuation, conversion timing and analog calibration are unmodelled.
-- IO_MUX, RTC IO, the rest of SENS, the permission controller, the PID controller,
+- RTC IO, the rest of SENS, the permission controller, the PID controller,
   ASSIST_DEBUG, APB_SARADC, the USB PHY wrapper: storage only. GPIO matrix
   routing of peripheral signals to pins.
 - The ESP32's edge-type timer interrupt sources are not driven.
