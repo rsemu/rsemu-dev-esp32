@@ -10,6 +10,16 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.5](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.4...v0.2.5) - 2026-12-20
+
+### Added
+
+- *(sens)* complete ESP32-S3 RTC ADC single conversions
+
+### Fixed
+
+- *(gpio)* release ESP32 pads when GPIO drive is disabled
+- *(rom)* close ESP32 newlib streams when a task is deleted
 ## [0.2.4](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.3...v0.2.4) - 2026-12-20
 
 ### Fixed
