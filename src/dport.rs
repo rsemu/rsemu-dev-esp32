@@ -51,7 +51,8 @@ use rsemu_core::wire::{WireId, WireSource};
 /// The class name.
 pub const CLASS_NAME: &str = "esp32.dport";
 
-const STATE_VERSION: u32 = 1;
+const STATE_VERSION: u32 = 2;
+const SLAVE_SPI_CONFIG: u32 = 0xc8;
 
 /// The register window.
 pub const WINDOW_LEN: u64 = 0x1000;
@@ -130,6 +131,7 @@ fn reset_regs() -> Vec<u32> {
 }
 
 struct Regs {
+    crypt: Arc<super::flashcrypt::Link>,
     words: Mutex<Vec<u32>>,
     matrix: Arc<IntMatrix>,
     app_reset: OutPin,
@@ -210,6 +212,9 @@ impl Block for Regs {
                     let mut w = self.words.lock();
                     let slot = &mut w[(o / 4) as usize];
                     *slot = merge(*slot, value, mask);
+                    if offset == SLAVE_SPI_CONFIG {
+                        self.crypt.enable(*slot);
+                    }
                 }
                 if matches!(o, APPCPU_CTRL_A..=APPCPU_CTRL_C | FROM_CPU_0..=0x0e8) {
                     self.refresh();
@@ -223,6 +228,7 @@ impl Block for Regs {
 pub struct Dport {
     regs: Arc<Regs>,
     region: RegionRef,
+    crypt: RegionRef,
 }
 
 impl fmt::Debug for Dport {
@@ -243,7 +249,17 @@ impl Dport {
     /// DPORT out of reset.
     #[must_use]
     pub fn with_defaults() -> Dport {
+        Self::build(Arc::default())
+    }
+
+    fn build(link: Arc<super::flashcrypt::Link>) -> Dport {
+        let crypt = Arc::new(Region::io(
+            "esp32.flash-encryption",
+            0x2c,
+            Arc::new(Window::new(Arc::clone(&link))),
+        ));
         let regs = Arc::new(Regs {
+            crypt: link,
             words: Mutex::with_rank(LockRank::DEVICE, reset_regs()),
             matrix: Arc::new(IntMatrix::new(ESP32_SOURCES)),
             app_reset: OutPin::default(),
@@ -254,7 +270,11 @@ impl Dport {
             WINDOW_LEN,
             Arc::new(Window::new(Arc::clone(&regs))) as Arc<dyn MemOps>,
         ));
-        Dport { regs, region }
+        Dport {
+            regs,
+            region,
+            crypt,
+        }
     }
 
     /// Build one from properties; it takes none.
@@ -264,7 +284,7 @@ impl Dport {
     /// If any property was given.
     pub fn new(props: &Props) -> Result<Dport> {
         props.reader().finish()?;
-        Ok(Dport::with_defaults())
+        Ok(Dport::build(super::flashcrypt::Link::attach(props)?))
     }
 
     /// The interrupt matrix inside.
@@ -300,12 +320,17 @@ impl Device for Dport {
 
     fn reset(&self, _kind: ResetKind) {
         *self.regs.words.lock() = reset_regs();
+        self.regs.crypt.reset();
         self.regs.matrix.reset();
         self.regs.refresh();
     }
 
     fn region(&self, name: &str) -> Option<RegionRef> {
-        matches!(name, "" | "regs").then(|| Arc::clone(&self.region))
+        match name {
+            "" | "regs" => Some(Arc::clone(&self.region)),
+            "flash-encryption" => Some(Arc::clone(&self.crypt)),
+            _ => None,
+        }
     }
 
     fn sink(&self, port: &str, sources: &[WireId]) -> Option<SinkPin> {
@@ -341,7 +366,8 @@ impl Device for Dport {
         for v in words {
             w.write_u32(v)?;
         }
-        self.regs.matrix.save(w)
+        self.regs.matrix.save(w)?;
+        self.regs.crypt.save(w)
     }
 
     fn load(&self, r: &mut ChunkReader<'_>) -> Result<()> {
@@ -357,6 +383,7 @@ impl Device for Dport {
         }
         *self.regs.words.lock() = words;
         self.regs.matrix.load(r)?;
+        self.regs.crypt.load(r, self.peek(SLAVE_SPI_CONFIG))?;
         self.regs.app_reset.forget();
         self.regs.app_hold.forget();
         self.regs.refresh();
@@ -391,6 +418,7 @@ pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
     let schema = ClassSchema::new(CLASS_NAME)
         .region("")
         .region("regs")
+        .region("flash-encryption")
         .port("app-reset", PortDir::Out)
         .port("app-hold", PortDir::Out);
     IntMatrix::schema_ports(schema, ESP32_SOURCES)

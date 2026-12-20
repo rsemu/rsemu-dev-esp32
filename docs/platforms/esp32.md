@@ -166,7 +166,7 @@ vector. This path is untested here, for want of a dump this project may use.
 | DPORT / SYSTEM | `esp32.dport` | `esp32s3.system` | APP core control, cross-core interrupts, cache flush done, the rest stored |
 | RTC_CNTL | `esp32.rtc-cntl` | same | reset reasons, software resets and stalls, RTC watchdog and timer, retention, sleep answered with a wake-up |
 | eFuse | `esp32.efuse` | same | MAC, revision, package and synthetic key data minted from `seed` |
-| external memory encryption | — | `esp32s3.xts` | XTS-AES-128 on SPI1, cache, PSRAM and modelled boot reads |
+| external memory encryption | `esp32.dport` | `esp32s3.xts` | SPI1, cache and modelled boot reads on both, PSRAM on S3 |
 | cache MMU | `esp32.cache` | `esp32s3.cache` | per-CPU tables on the ESP32, one shared on the S3; normal PSRAM mode |
 | flash, PSRAM | `flash.spinor` cs 0, `psram.qspi` cs 1 | same | the S3's octal PSRAM answers as a QSPI part on the bus |
 | SPI | `esp32.spi` SPI0–3 | memory SPI0/1, GP-SPI2/3 | user transactions, flash commands, the ESP32's SPI DMA, the S3's GDMA |
@@ -188,6 +188,36 @@ vector. This path is untested here, for want of a dump this project may use.
 Everything completes in the register write that starts it except the timers,
 watchdogs, the RTC timer and the cameras, which run on the scheduler's integer
 ticks.
+
+### ESP32 flash encryption
+
+On the classic ESP32, `flash-encryption = true` enables normal SPI boot
+with a synthetic 256-bit key derived from `seed`. BLOCK1 is read and
+write protected. The model fixes the count at one, FLASH_CRYPT_CONFIG at
+0xf and the coding scheme at zero. The seed and snapshots are public test
+data. Secure boot verification, external keys, dynamic provisioning,
+download mode and encryption latency are outside the model.
+
+Start with blank NOR or an image encrypted for the same seed and physical
+offsets. Older builds only set the eFuse flags. Plaintext applications and
+old snapshots made with those flags set need to be provisioned afresh.
+
+1. Set DPORT_SPI_ENCRYPT_ENABLE in DPORT_SLAVE_SPI_CONFIG at `0x3ff000c8`.
+2. Write eight words at `0x3ff5b000` and a 32-byte aligned physical flash
+   address at +0x24. Write one at +0x20. DONE at +0x28 reads one.
+3. Program 32 bytes on SPI1 CS0 at that address. The controller supplies
+   the ciphertext in place of the SPI data words. A matching program
+   consumes the result. Clearing the enable bit discards any pending line.
+
+Raw SPI reads see ciphertext. The boot loader and mapped IROM and DROM
+reads transform flash lines by physical address. PSRAM stays independent.
+The ROM encrypted write call uses the same controller and SPI1.
+
+See the [ESP32 TRM, chapters 5 and 17](https://www.espressif.com/sites/default/files/documentation/esp32_technical_reference_manual_en.pdf)
+and the [ESP-IDF flash encryption algorithm](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/security/flash-encryption.html#flash-encryption-algorithm).
+Run `cargo test --features machine-esp32 --lib flashcrypt::` for
+interoperability vectors and `cargo test --features machine-esp32 --test esp32_board encrypted`
+for SPI, ROM calls, cache, snapshot and CPU reset coverage.
 
 ### ESP32-S3 external memory encryption
 

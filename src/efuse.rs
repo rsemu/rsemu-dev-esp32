@@ -23,8 +23,8 @@
 //! the S3: `KEY0` with purpose `XTS_AES_128_KEY`, `SPI_BOOT_CRYPT_CNT` odd);
 //! `secure-boot = true` writes a digest into BLOCK2 and sets `ABS_DONE_1`
 //! (on the S3: `KEY1` with purpose `SECURE_BOOT_DIGEST0`, `SECURE_BOOT_EN`).
-//! The S3 provisions its XTS peripheral from the synthetic KEY0. Classic
-//! ESP32 flash encryption and secure boot verification are not modelled.
+//! The virtual storage engines use classic BLOCK1 or S3 KEY0. Key and
+//! count are fixed at construction. Secure boot verification is absent.
 //! The ESP32's MAC CRC byte is not specified in the TRM. This model writes
 //! CRC-8/MAXIM over the six bytes.
 //!
@@ -77,6 +77,10 @@ const STATE_VERSION: u32 = 1;
 // ESP-IDF v5.5 components/efuse/esp32s3/esp_efuse_table.csv (Apache-2.0).
 const S3_LOCK_COUNT: u32 = 1 << 4;
 const S3_LOCK_PURPOSE: u32 = 1 << 8;
+const CLASSIC_COUNT: u32 = 0x7f << 20;
+const CLASSIC_LOCK_COUNT: u32 = 1 << 2;
+const CLASSIC_LOCK_CONFIG: u32 = 1 << 10;
+const CLASSIC_LOCKS: u32 = CLASSIC_LOCK_COUNT | CLASSIC_LOCK_CONFIG | 1 << 16 | 1 << 7;
 const S3_LOCK_KEY0: u32 = 1 << 23;
 const S3_XTS_LOCKS: u32 = S3_LOCK_COUNT | S3_LOCK_PURPOSE | S3_LOCK_KEY0;
 const S3_COUNT: u32 = 7 << 18;
@@ -218,7 +222,7 @@ fn mint(chip: Chip, m: &Mint) -> Vec<Vec<u32>> {
                 blocks[1] = key();
                 // flash_crypt_cnt = 1 (odd: enabled); BLOCK1 read- and
                 // write-protected (rd_disable bit 0, wr_disable bit 7).
-                blocks[0][0] |= (1 << 20) | (1 << 16) | (1 << 7);
+                blocks[0][0] |= (1 << 20) | CLASSIC_LOCKS;
                 // FLASH_CRYPT_CONFIG = 0xf.
                 blocks[0][5] |= 0xf << 28;
             }
@@ -306,7 +310,7 @@ impl State {
     }
 
     /// Program from the write registers.
-    fn program(&mut self, chip: Chip) {
+    fn program(&mut self, chip: Chip, bound: bool) {
         let lay = layout(chip);
         match chip {
             Chip::Esp32 => {
@@ -316,7 +320,22 @@ impl State {
                         continue;
                     }
                     for i in 0..self.fuses[b].len() {
-                        self.fuses[b][i] |= self.regs[(base / 4) as usize + i];
+                        let mut bits = self.regs[(base / 4) as usize + i];
+                        if b == 0 {
+                            // Machines use a fixed flash provisioning profile.
+                            // Standalone controllers can program a free count.
+                            if i == 0 && (bound || wr_dis & CLASSIC_LOCK_COUNT != 0) {
+                                bits &= !CLASSIC_COUNT;
+                            }
+                            if wr_dis & CLASSIC_LOCK_CONFIG != 0 {
+                                match i {
+                                    5 => bits &= !(0xf << 28),
+                                    6 => bits &= !3,
+                                    _ => {}
+                                }
+                            }
+                        }
+                        self.fuses[b][i] |= bits;
                     }
                 }
             }
@@ -361,6 +380,8 @@ impl State {
 }
 
 struct Regs {
+    // Standalone Efuse::minted has no sibling storage engine.
+    bound: bool,
     chip: Chip,
     state: Mutex<State>,
     irq: OutPin,
@@ -408,7 +429,7 @@ impl Block for Regs {
                     s.regs[(o / 4) as usize] = v & !(READ_CMD | PGM_CMD);
                     let op = s.regs[(lay.conf / 4) as usize] & 0xffff;
                     if v & PGM_CMD != 0 && op == OP_PROGRAM {
-                        s.program(self.chip);
+                        s.program(self.chip, self.bound);
                         s.ints.raw |= PGM_DONE;
                     }
                     if v & READ_CMD != 0 && op == OP_READ {
@@ -445,11 +466,12 @@ impl Efuse {
     /// A controller over freshly minted fuses.
     #[must_use]
     pub fn minted(chip: Chip, m: &Mint) -> Efuse {
-        Self::from_blocks(chip, mint(chip, m))
+        Self::from_blocks(chip, mint(chip, m), false)
     }
 
-    fn from_blocks(chip: Chip, blocks: Vec<Vec<u32>>) -> Efuse {
+    fn from_blocks(chip: Chip, blocks: Vec<Vec<u32>>, bound: bool) -> Efuse {
         let regs = Arc::new(Regs {
+            bound,
             chip,
             state: Mutex::with_rank(LockRank::DEVICE, State::new(chip, blocks)),
             irq: OutPin::default(),
@@ -502,22 +524,25 @@ impl Efuse {
                 secure_boot,
             },
         );
-        if chip == Chip::Esp32S3 && flash_encryption {
-            // Only construction provisions the synthetic key. Espressif
-            // ESP32-S3 espefuse guide, Burn Key: XTS keys have reverse
-            // byte order in the eFuse bank.
+        if flash_encryption {
+            // Both synthetic key banks use reversed byte order. See
+            // ESP-IDF Flash Encryption Algorithm and S3 espefuse Burn Key.
+            let bank = if chip == Chip::Esp32 { 1 } else { 4 };
             let mut key = [0u8; 32];
             for (chunk, word) in key
                 .as_chunks_mut::<4>()
                 .0
                 .iter_mut()
-                .zip(blocks[4].iter().rev())
+                .zip(blocks[bank].iter().rev())
             {
                 *chunk = word.to_be_bytes();
             }
-            super::xts::Link::attach(props)?.provision(&key)?;
+            match chip {
+                Chip::Esp32 => super::flashcrypt::Link::attach(props)?.provision(key)?,
+                Chip::Esp32S3 => super::xts::Link::attach(props)?.provision(&key)?,
+            }
         }
-        Ok(Self::from_blocks(chip, blocks))
+        Ok(Self::from_blocks(chip, blocks, true))
     }
 
     /// A register as a debugger reads it.
@@ -561,7 +586,7 @@ pub static CLASS: DeviceClass = DeviceClass {
             name: "flash-encryption",
             kind: ValueKind::Bool,
             required: false,
-            summary: "mint a virtual flash encryption key (S3 XTS, classic eFuse data only)",
+            summary: "mint a virtual flash encryption key (S3 XTS or classic BLOCK1)",
         },
         PropertySpec {
             name: "secure-boot",
@@ -646,6 +671,28 @@ impl Device for Efuse {
         let level = s.ints.level();
         {
             let mut current = self.regs.state.lock();
+            if self.regs.bound && self.regs.chip == Chip::Esp32 {
+                let config = |block: &[u32]| {
+                    (
+                        block[0] & (CLASSIC_COUNT | CLASSIC_LOCKS),
+                        block[5] >> 28,
+                        block[6] & 3,
+                    )
+                };
+                let expected = config(&current.fuses[0]);
+                let provisioned = expected.0 & CLASSIC_COUNT != 0;
+                if (s.fuses[0][0] | s.latched[0][0]) & CLASSIC_COUNT != 0 && !provisioned
+                    || provisioned
+                        && (current.fuses[1] != s.fuses[1]
+                            || s.latched[1].iter().any(|word| *word != 0)
+                            || config(&s.fuses[0]) != expected
+                            || config(&s.latched[0]) != expected)
+                {
+                    return Err(Error::State(String::from(
+                        "esp32.efuse: incompatible flash configuration",
+                    )));
+                }
+            }
             // The S3's schedule belongs to the minted configuration. Never
             // take a replacement key from a snapshot or keep a stale one.
             if self.regs.chip == Chip::Esp32S3

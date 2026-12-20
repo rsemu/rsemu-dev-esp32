@@ -12,6 +12,8 @@
 #![cfg(all(feature = "machine-esp32", feature = "std"))]
 
 mod common;
+#[path = "esp32/encrypted.rs"]
+mod encrypted;
 
 #[allow(dead_code)]
 #[path = "esp32/harness.rs"]
@@ -324,14 +326,18 @@ fn iomux_pulls_apply_to_released_unwired_pads_and_survive_restore() {
 
 #[test]
 fn after_an_esp_restart_the_app_cpu_waits_for_its_new_entry() {
+    let (image, app) = program::restart_image();
+    let b = board("esp32", &flash_with(&image), (135, 240));
+    assert_restart(b, app);
+}
+
+fn assert_restart(mut b: Board, app: u32) {
     use rsemu_core::space::MemAttrs;
     use rsemu_core::value::Width;
 
     const RTC: u32 = 0x3ff4_8000;
     const STALL: u32 = RTC + 0xac;
     const BOOT: u32 = 0x3ff0_0038;
-    let (image, app) = program::restart_image();
-    let mut b = board("esp32", &flash_with(&image), (135, 240));
     let write = |b: &Board, addr: u32, value: u32| {
         b.machine
             .space("mem")

@@ -405,7 +405,7 @@ impl Descriptor {
 }
 
 struct Shared {
-    xts: Option<Arc<super::xts::Link>>,
+    storage: Option<super::flashcrypt::Storage>,
     layout: Layout,
     bus: Arc<SpiBus>,
     state: Mutex<State>,
@@ -539,9 +539,9 @@ impl Shared {
             return alloc::vec![0; rx_len];
         };
         // Both dedicated and user-mode page programs reach this point.
-        // Only SPI1 and flash CS0 have access to the released XTS line.
+        // Only SPI1 and flash CS0 have access to the prepared ciphertext.
         let mut encrypted;
-        let tx = if let Some(link) = &self.xts
+        let tx = if let Some(link) = &self.storage
             && cs == ChipSelect(0)
             // The SPI NOR's 24-bit program opcodes, including wide data.
             && matches!(tx.first(), Some(0x02 | 0x32 | 0x12 | 0xa2 | 0xd2))
@@ -972,10 +972,10 @@ impl Spi {
         space_name: Option<String>,
         psram_clk_pin: Option<u32>,
         gdma: Option<(Arc<GdmaLink>, Peripheral)>,
-        xts: Option<Arc<super::xts::Link>>,
+        storage: Option<super::flashcrypt::Storage>,
     ) -> Spi {
         let shared = Arc::new(Shared {
-            xts,
+            storage,
             layout,
             bus,
             state: Mutex::with_rank(LockRank::DEVICE, State::reset(layout)),
@@ -1013,13 +1013,26 @@ impl Spi {
             .map(|p| p as u32);
         let dma = r.optional_str("dma")?.map(ToString::to_string);
         let peripheral = r.or_range("dma-peripheral", 0u64, 0..=1)? as u8;
-        let xts = if r.or("xts", false)? {
+        let storage = if r.or("xts", false)? {
             if layout != Layout::Esp32S3Mem {
                 return Err(Error::Property(String::from(
                     "xts is an ESP32-S3 SPI1 connection",
                 )));
             }
-            Some(super::xts::Link::attach(props)?)
+            Some(super::flashcrypt::Storage::attach(
+                super::Chip::Esp32S3,
+                props,
+            )?)
+        } else if r.or("flash-controller", false)? {
+            if layout != Layout::Esp32 {
+                return Err(Error::Property(String::from(
+                    "flash-controller needs classic ESP32 SPI1",
+                )));
+            }
+            Some(super::flashcrypt::Storage::attach(
+                super::Chip::Esp32,
+                props,
+            )?)
         } else {
             None
         };
@@ -1035,7 +1048,7 @@ impl Spi {
             space_name,
             psram_clk_pin,
             gdma,
-            xts,
+            storage,
         ))
     }
 
@@ -1074,6 +1087,12 @@ pub static CLASS: DeviceClass = DeviceClass {
             kind: ValueKind::Str,
             required: false,
             summary: "the address space its DMA reads and writes (ESP32 layout)",
+        },
+        PropertySpec {
+            name: "flash-controller",
+            kind: ValueKind::Bool,
+            required: false,
+            summary: "route classic SPI1 programs through the flash encryption controller",
         },
         PropertySpec {
             name: "xts",
@@ -1201,6 +1220,7 @@ pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
         .prop(PropSchema::new("layout", ValueKind::Str).values(Layout::NAMES))
         .prop(PropSchema::new("bus", ValueKind::Str))
         .prop(PropSchema::new("space", ValueKind::Str))
+        .prop(PropSchema::new("flash-controller", ValueKind::Bool))
         .prop(PropSchema::new("xts", ValueKind::Bool))
         .prop(PropSchema::new("psram-clk-pin", ValueKind::Uint).range(0, 39))
         .prop(PropSchema::new("dma", ValueKind::Str))

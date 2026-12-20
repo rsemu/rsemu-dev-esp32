@@ -809,21 +809,27 @@ pub(crate) fn self_reset_image() -> Vec<u8> {
     )
 }
 
-/// Exercise the S3 ROM's encrypted page writes on synthetic, erased NOR.
+/// Exercise the ROM's encrypted page writes on synthetic, erased NOR.
 /// Return codes live at DRAM + 4 and + 8, with completion at DRAM + 0.
 pub(crate) fn s3_rom_encrypted_write() -> Vec<u8> {
-    const WRITE: u32 = 0x4000_096c;
-    let chip = ESP32S3;
+    rom_encrypted_write(ESP32S3, 0x4000_096c)
+}
+
+pub(crate) fn classic_rom_encrypted_write() -> Vec<u8> {
+    rom_encrypted_write(ESP32, 0x4006_2e78)
+}
+
+fn rom_encrypted_write(chip: Chip, write: u32) -> Vec<u8> {
     let mut a = Asm::new(chip.iram);
     let data = chip.dram + 64;
     let dst = 0x3_00e0;
-    let pool = Pool::new(&mut a, &[chip.dram, data, WRITE, dst, dst + 1]);
+    let pool = Pool::new(&mut a, &[chip.dram, data, write, dst, dst + 1]);
     let pc = a.here();
     for (to, slot) in [(dst + 1, 4), (dst, 8)] {
         pool.ld(&mut a, 10, to);
         pool.ld(&mut a, 11, data);
         a.movi(12, 64);
-        pool.ld(&mut a, 8, WRITE);
+        pool.ld(&mut a, 8, write);
         a.callx(2, 8);
         pool.ld(&mut a, 4, chip.dram);
         a.s32i(10, 4, slot);

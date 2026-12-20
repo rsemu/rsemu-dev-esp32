@@ -750,7 +750,7 @@ struct Inner {
     chip: Chip,
     part: Part,
     bus: Arc<SpiBus>,
-    xts: Arc<super::xts::Link>,
+    storage: super::flashcrypt::Storage,
     app_offset: u64,
     mode: BootMode,
     rom_image: bool,
@@ -835,18 +835,14 @@ impl Boot {
         let rom_bytes = image(rom, p.rom_len, "rom")?;
         let rom_image = rom_bytes.is_some();
         let bus = buses::attach(props, &bus_name)?;
-        let xts = if chip == Chip::Esp32S3 {
-            super::xts::Link::attach(props)?
-        } else {
-            Arc::default()
-        };
+        let storage = super::flashcrypt::Storage::attach(chip, props)?;
         #[cfg(feature = "cpu-xtensa")]
         let model = (!rom_image).then(|| {
             Arc::new(super::rom::Rom::new(
                 chip,
                 p.rom_len as u32,
                 Arc::clone(&bus),
-                Arc::clone(&xts),
+                storage.clone(),
             ))
         });
         #[cfg(feature = "cpu-xtensa")]
@@ -891,7 +887,7 @@ impl Boot {
             chip,
             part: p,
             bus,
-            xts,
+            storage,
             app_offset,
             mode,
             rom_image,
@@ -1002,8 +998,8 @@ impl Inner {
             limit: len,
             read: |start: usize, dst: &mut [u8]| {
                 let at = offset + start as u64;
-                if self.xts.active() {
-                    self.xts.read(flash, false, at, dst)
+                if self.storage.active() {
+                    self.storage.read(flash, false, at, dst)
                 } else {
                     flash.read_at(at, dst)
                 }

@@ -156,7 +156,7 @@ pub(crate) struct Rom {
     helpers: callout::Helpers,
     code: Vec<u8>,
     bus: Arc<SpiBus>,
-    xts: Arc<crate::xts::Link>,
+    storage: crate::flashcrypt::Storage,
     state: Mutex<RomState>,
     diags: Mutex<Vec<String>>,
     /// The boot the ROM runs whenever the PRO CPU starts: the address of its
@@ -226,7 +226,7 @@ impl Rom {
         chip: Chip,
         rom_len: u32,
         bus: Arc<SpiBus>,
-        xts: Arc<crate::xts::Link>,
+        storage: crate::flashcrypt::Storage,
     ) -> Rom {
         let mut funcs = BTreeMap::new();
         for (name, f) in table(chip) {
@@ -245,7 +245,7 @@ impl Rom {
             helpers,
             code,
             bus,
-            xts,
+            storage,
             state: Mutex::with_rank(LockRank::DEVICE, RomState::new(chip)),
             diags: Mutex::with_rank(LockRank::DEVICE, Vec::new()),
             reboot: Mutex::with_rank(LockRank::DEVICE, None),

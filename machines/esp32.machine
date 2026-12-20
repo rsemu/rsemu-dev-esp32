@@ -39,8 +39,9 @@
 # ---------------------------------------------------------------------------
 #
 # Modelled: both cores; DPORT with the interrupt matrix and the APP CPU's
-# controls; RTC_CNTL; the eFuses (minted from `seed`; `flash-encryption`
-# and `secure-boot` burn their keys as data only); the cache MMU over the
+# controls, RTC_CNTL, eFuses minted from `seed`, the SPI1 flash encryption
+# controller, boot and cache reads (`flash-encryption` requires matching
+# encrypted media), secure boot eFuse data only, the cache MMU over the
 # flash and PSRAM; SPI0/1 (flash commands) and SPI2/3 (with SPI DMA); UART0-2;
 # the timer groups with their watchdogs and LAC timers; GPIO; I2C0/1; LEDC;
 # I2S0/1 (camera mode); SHA, AES and RSA; SYSCON; the RNG. On the board: the
@@ -125,7 +126,7 @@ machine "esp32" {
   object timg0 "esp32.timg" { chip = "esp32", index = 0, clock = apb }
   object timg1 "esp32.timg" { chip = "esp32", index = 1, clock = apb }
   object spi0  "esp32.spi"  { layout = "esp32", bus = "flash" }
-  object spi1  "esp32.spi"  { layout = "esp32", bus = "flash", psram-clk-pin = 17, space = mem }
+  object spi1  "esp32.spi"  { layout = "esp32", bus = "flash", psram-clk-pin = 17, space = mem, flash-controller = true }
   object spi2  "esp32.spi"  { layout = "esp32", bus = "spi2", space = mem }
   object spi3  "esp32.spi"  { layout = "esp32", bus = "spi3", space = mem }
   object i2c0  "esp32.i2c"  { chip = "esp32", bus = "i2c0" }
@@ -196,6 +197,7 @@ machine "esp32" {
   map mem 0x3ff53000 size 4K        = i2c0
   map mem 0x3ff59000 size 4K        = ledc
   map mem 0x3ff5a000 size 0x200     = efuse
+  map mem 0x3ff5b000 size 0x2c      = dport.flash-encryption
   map mem 0x3ff5d000 size 4K        = bb
   map mem 0x3ff5f000 size 0x100     = timg0
   map mem 0x3ff60000 size 0x100     = timg1

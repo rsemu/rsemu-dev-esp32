@@ -49,8 +49,9 @@
 //! There is no cache *content* to model: every access reads the array, so
 //! a flush is trivially complete and a write-back cache never holds a stale
 //! line. What the firmware sees is the mapping, which is what this is.
-//! On the S3 the XTS link transforms encrypted external memory after
-//! translation. Raw array aliases are never published in this mode.
+//! After translation, the classic controller transforms encrypted flash
+//! and the S3 XTS peripheral transforms both flash and PSRAM. These windows
+//! never publish raw array aliases. Classic PSRAM keeps its direct path.
 //!
 //! # The processors' direct path
 //!
@@ -139,7 +140,7 @@ enum Win {
 /// atomics (a fetch only loads it), the cores' requesters are atomics, and
 /// each accessor finds the arrays through a lock of its own.
 struct Shared {
-    xts: Arc<super::xts::Link>,
+    storage: super::flashcrypt::Storage,
     chip: Chip,
     bus: Arc<SpiBus>,
     /// The MMU entries. Each one is a register on its own, written by one
@@ -423,9 +424,13 @@ impl Shared {
         out
     }
 
+    fn encrypted(&self, win: Win) -> bool {
+        self.storage.active() && (self.chip == Chip::Esp32S3 || win != Win::Psram)
+    }
+
     /// Map in `fast`'s space what [`Shared::runs`] finds, and publish it.
     fn rebuild(&self, fast: &Fast) {
-        if self.xts.active() {
+        if self.encrypted(fast.win) {
             // The underlying arrays hold ciphertext. Every mapped CPU
             // read must follow the same transform as the ordinary view.
             fast.through.publish(Vec::new());
@@ -541,6 +546,7 @@ impl Shared {
         write: Option<&[u8]>,
         attrs: MemAttrs,
     ) -> MemResult {
+        let len = write.map_or(buf.len(), <[u8]>::len);
         let who = self.core(attrs);
         let core = Self::mappings(who);
         // The whole access at once when it stays on one page and inside the
@@ -550,31 +556,31 @@ impl Shared {
         // or running off the end of an array part-way, does exactly what it
         // always did.
         let first = base + offset;
-        if self.xts.active() {
+        if self.encrypted(win) {
             let mut done = 0;
-            while done < buf.len() {
+            while done < len {
                 let va = first + done as u64;
                 let (cs, phys) = self.translate(win, va, core).ok_or(BusError::Unassigned)?;
-                let n = (buf.len() - done).min(self.page_left(win, va) as usize);
-                // Drop the per-core array lock before taking the XTS lock.
+                let n = (len - done).min(self.page_left(win, va) as usize);
+                // Drop the per-core array lock before taking the storage lock.
                 let store = self
                     .with_array(who, cs, Arc::clone)
                     .ok_or(BusError::Unassigned)?;
                 match write {
                     Some(_) if cs == 0 => return Err(BusError::BadAccess),
-                    Some(src) => self.xts.write_ram(&store, phys, &src[done..done + n])?,
+                    Some(src) => self.storage.write_ram(&store, phys, &src[done..done + n])?,
                     None => self
-                        .xts
+                        .storage
                         .read(&store, cs == 1, phys, &mut buf[done..done + n])?,
                 }
                 done += n;
             }
             return Ok(());
         }
-        if buf.len() as u64 <= self.page_left(win, first)
+        if len as u64 <= self.page_left(win, first)
             && let Some((cs, phys)) = self.translate(win, first, core)
             && let Some(Some(done)) = self.with_array(who, cs, |store| {
-                (phys.saturating_add(buf.len() as u64) <= store.len()).then(|| match write {
+                (phys.saturating_add(len as u64) <= store.len()).then(|| match write {
                     Some(_) if cs == 0 => Err(BusError::BadAccess),
                     Some(src) => store.write_at(phys, src),
                     None => store.read_at(phys, buf),
@@ -583,7 +589,7 @@ impl Shared {
         {
             return done;
         }
-        for i in 0..buf.len() {
+        for i in 0..len {
             let vaddr = base + offset + i as u64;
             let (cs, phys) = self
                 .translate(win, vaddr, core)
@@ -643,9 +649,8 @@ impl MemOps for View {
 
     fn write(&self, offset: u64, src: &[u8], attrs: MemAttrs) -> MemResult {
         self.retry();
-        let mut scratch = alloc::vec![0u8; src.len()];
         self.shared
-            .access(self.win, self.base, offset, &mut scratch, Some(src), attrs)
+            .access(self.win, self.base, offset, &mut [], Some(src), attrs)
     }
 
     fn constraints(&self) -> AccessConstraints {
@@ -666,7 +671,8 @@ impl MemOps for View {
     }
 
     fn plain_write(&self, _offset: u64, _len: u64) -> bool {
-        !self.shared.xts.active() && (self.win == Win::Psram || self.shared.chip == Chip::Esp32S3)
+        !self.shared.encrypted(self.win)
+            && (self.win == Win::Psram || self.shared.chip == Chip::Esp32S3)
     }
 }
 
@@ -748,14 +754,14 @@ impl Cache {
     /// `processors` (machine-file paths, PRO first).
     #[must_use]
     pub fn with_bus(chip: Chip, bus: Arc<SpiBus>, processors: Vec<String>) -> Cache {
-        Self::build(chip, bus, processors, Arc::default())
+        Self::build(chip, bus, processors, Default::default())
     }
 
     fn build(
         chip: Chip,
         bus: Arc<SpiBus>,
         processors: Vec<String>,
-        xts: Arc<super::xts::Link>,
+        storage: super::flashcrypt::Storage,
     ) -> Cache {
         // The windows, in the order `Shared::windows_of` numbers them.
         let windows: Vec<(Win, u64, u64, &'static str)> = match chip {
@@ -794,7 +800,7 @@ impl Cache {
             })
             .collect();
         let shared = Arc::new(Shared {
-            xts,
+            storage,
             chip,
             bus,
             mmu: Shared::invalid_table(chip),
@@ -848,12 +854,8 @@ impl Cache {
             )));
         }
         let bus = buses::attach(props, &bus_name)?;
-        let xts = if chip == Chip::Esp32S3 {
-            super::xts::Link::attach(props)?
-        } else {
-            Arc::default()
-        };
-        Ok(Cache::build(chip, bus, processors, xts))
+        let storage = super::flashcrypt::Storage::attach(chip, props)?;
+        Ok(Cache::build(chip, bus, processors, storage))
     }
 
     /// Build the ESP32's from properties: `bus` (default `"flash"`) and

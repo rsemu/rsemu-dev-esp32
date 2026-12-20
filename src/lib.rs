@@ -82,6 +82,7 @@ mod dmadesc;
 pub mod dport;
 pub mod efuse;
 pub mod extmem;
+mod flashcrypt;
 pub mod gdma;
 pub mod gpio;
 pub mod i2c;
@@ -466,6 +467,8 @@ pub mod machines;
 pub fn register(c: &mut rsemu_core::machine::Catalog) -> rsemu_core::Result<()> {
     c.versioned_family("dev-esp32", crate::VERSION, |c| {
         c.add_classes(register_classes, bind, schemas())?;
+        c.migrations_mut()
+            .register(dport::CLASS_NAME, 1, flashcrypt::migrate_dport)?;
         machines::register(c)?;
         Ok(())
     })

@@ -63,3 +63,35 @@ fn a_snapshot_round_trips() {
     assert_eq!(restored.matrix().map(0, 34), 5);
     assert_eq!(restored.peek(APPCPU_CTRL_B), 1);
 }
+
+#[test]
+fn old_snapshots_start_without_a_pending_flash_program() {
+    use rsemu_core::machine::Catalog;
+    use rsemu_core::state::{MachineShape, StateReader, StateWriter};
+
+    let d = Dport::with_defaults();
+    d.regs.write(APPCPU_CTRL_D, 0x4008_1234, !0);
+    let mut shape = MachineShape::new();
+    shape.add_device("d", CLASS_NAME).unwrap();
+    let mut w = StateWriter::new(shape);
+    {
+        let mut chunk = w.chunk("d", CLASS_NAME, 1).unwrap();
+        let words = d.regs.words.lock().clone();
+        chunk.write_seq_len(words.len() as u64).unwrap();
+        for word in words {
+            chunk.write_u32(word).unwrap();
+        }
+        d.regs.matrix.save(&mut chunk).unwrap();
+    }
+    let mut catalog = Catalog::new();
+    crate::register(&mut catalog).unwrap();
+    let bytes = w.to_vec().unwrap();
+    let reader = StateReader::new(&bytes).unwrap();
+    let migrated = reader
+        .load("d", CLASS_NAME, STATE_VERSION, catalog.migrations())
+        .unwrap();
+    let restored = Dport::with_defaults();
+    restored.load(&mut migrated.reader()).unwrap();
+    assert_eq!(restored.peek(APPCPU_CTRL_D), 0x4008_1234);
+    assert_eq!(restored.regs.crypt.read(0x28, false), 0);
+}

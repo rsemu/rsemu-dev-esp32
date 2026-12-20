@@ -48,7 +48,7 @@ fn the_state_round_trips_through_a_snapshot() {
         Chip::Esp32S3,
         384 << 10,
         Arc::new(SpiBus::new()),
-        Arc::default(),
+        Default::default(),
     );
     rom.with_state(|s| {
         s.putc = [PUTC_UART, 0x4200_1234];
@@ -78,7 +78,7 @@ fn the_state_round_trips_through_a_snapshot() {
         Chip::Esp32S3,
         384 << 10,
         Arc::new(SpiBus::new()),
-        Arc::default(),
+        Default::default(),
     );
     let reader = StateReader::new(&bytes).unwrap();
     let chunk = reader

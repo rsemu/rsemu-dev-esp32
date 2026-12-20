@@ -378,10 +378,13 @@ fn flash_to_spiram(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
         } else {
             let from = u64::from(src) << 16;
             let to = u64::from(page) << 16;
-            if rom.xts.active() {
+            if rom.storage.active() {
                 // Each side has its own XTS address and memory type.
-                if rom.xts.read(&flash.store, false, from, &mut buf).is_err()
-                    || rom.xts.write_ram(&psram.store, to, &buf).is_err()
+                if rom
+                    .storage
+                    .read(&flash.store, false, from, &mut buf)
+                    .is_err()
+                    || rom.storage.write_ram(&psram.store, to, &buf).is_err()
                 {
                     break;
                 }
