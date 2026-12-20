@@ -125,7 +125,7 @@ machine "esp32" {
   object timg0 "esp32.timg" { chip = "esp32", index = 0, clock = apb }
   object timg1 "esp32.timg" { chip = "esp32", index = 1, clock = apb }
   object spi0  "esp32.spi"  { layout = "esp32", bus = "flash" }
-  object spi1  "esp32.spi"  { layout = "esp32", bus = "flash" }
+  object spi1  "esp32.spi"  { layout = "esp32", bus = "flash", psram-clk-pin = 17, space = mem }
   object spi2  "esp32.spi"  { layout = "esp32", bus = "spi2", space = mem }
   object spi3  "esp32.spi"  { layout = "esp32", bus = "spi3", space = mem }
   object i2c0  "esp32.i2c"  { chip = "esp32", bus = "i2c0" }

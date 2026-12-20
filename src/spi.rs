@@ -38,6 +38,9 @@
 //! * **write data** (`USR_MOSI`): the MOSI bit length, from `W0` upward (or
 //!   `W8` with `USR_MOSI_HIGHPART`), byte 0 of `W0` first — or, on the
 //!   ESP32 with an out-link started, from SPI DMA;
+//!   ESP32 half-duplex writes use two or four lines when selected by
+//!   `FWRITE_DUAL/DIO` or `FWRITE_QUAD/QIO`. With `psram-clk-pin`, the
+//!   GPIO matrix can delay CS1's clock by two cycles (see below).
 //! * **read data** (`USR_MISO`): into `W0` upward (or `W8`), or the ESP32's
 //!   SPI DMA in-link. With `DOUTDIN` (full duplex) the bytes read while
 //!   writing are what lands in the buffer.
@@ -411,6 +414,7 @@ struct Shared {
     // dropped (tests/machine_teardown.rs).
     space: Mutex<Option<(Weak<AddressSpace>, RequesterId)>>,
     space_name: Option<String>,
+    psram_clk_pin: Option<u32>,
     /// The S3 GP-SPI's GDMA link and its peripheral number.
     gdma: Option<(Arc<GdmaLink>, Peripheral)>,
 }
@@ -517,19 +521,18 @@ impl Shared {
 
     /// One frame on the bus: `tx` out, the bytes read back returned.
     fn frame(&self, cs: Option<ChipSelect>, tx: &[u8], rx_len: usize, duplex: bool) -> Vec<u8> {
-        self.frame_wide(cs, tx, rx_len, duplex, None)
+        self.frame_wide(cs, tx, rx_len, duplex, [None, None])
     }
 
-    /// [`Self::frame`], with the bytes of `tx` in `wide`'s range clocked on
-    /// its lines: the dummy phase of a dual or quad flash read, which a
-    /// serial part counts in clocks, so a quad dummy byte is two of them.
+    /// [`Self::frame`] with independent bus widths for dummy and write data.
+    /// A serial part counts clocks, so a quad byte takes two of them.
     fn frame_wide(
         &self,
         cs: Option<ChipSelect>,
         tx: &[u8],
         rx_len: usize,
         duplex: bool,
-        wide: Option<(::core::ops::Range<usize>, Lines)>,
+        wide: [Option<(::core::ops::Range<usize>, Lines)>; 2],
     ) -> Vec<u8> {
         let Some(cs) = cs else {
             return alloc::vec![0; rx_len];
@@ -538,12 +541,12 @@ impl Shared {
         let mut rx = Vec::with_capacity(rx_len);
         let mut echoed = Vec::new();
         for (i, b) in tx.iter().enumerate() {
-            let r = match &wide {
-                Some((range, lines)) if range.contains(&i) => {
-                    self.bus.transfer_wide(u32::from(*b), *lines) as u8
-                }
-                _ => self.bus.transfer(u32::from(*b)) as u8,
-            };
+            let lines = wide
+                .iter()
+                .flatten()
+                .find(|(range, _)| range.contains(&i))
+                .map_or(Lines::SINGLE, |(_, lines)| *lines);
+            let r = self.bus.transfer_wide(u32::from(*b), lines) as u8;
             if duplex {
                 echoed.push(r);
             }
@@ -558,6 +561,31 @@ impl Shared {
         }
         self.bus.select(None);
         rx
+    }
+
+    /// The ESP32 can delay PSRAM SCLK through two GPIO matrix loopbacks.
+    /// Follow the routing backwards from the board's clock pad, so a direct
+    /// route still clocks the first two cycles. ESP-IDF v5.1.2, components/
+    /// esp_psram/esp32/esp_psram_impl_quad.c (40 MHz DCLK), gpio_sig_map.h.
+    fn delayed_psram_clock(&self) -> bool {
+        let Some(pin) = self.psram_clk_pin else {
+            return false;
+        };
+        let output = |pin| self.read_word(0x3ff4_4530 + 4 * pin).map(|v| v & 0x3ff);
+        if output(pin) != Some(225) {
+            return false;
+        }
+        for signal in [225u32, 224] {
+            let Some(input) = self.read_word(0x3ff4_4130 + 4 * signal) else {
+                return false;
+            };
+            let pad = input & 63;
+            let source = if signal == 225 { 224 } else { 0 }; // SPICLK_OUT
+            if input & 0xc0 != 0x80 || pad >= 40 || output(pad) != Some(source) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Run a user transaction on a copy of the state, with no lock held.
@@ -673,11 +701,34 @@ impl Shared {
             }
         }
         let cs = s.chip_select(m);
+        // ESP32 SPI_USER.FWRITE_* selects the MOSI data width (ESP32
+        // TRM ch. 20, soc/spi_reg.h). Command bytes stay single-line.
+        let mut data = None;
+        if self.layout == Layout::Esp32 && !duplex && mosi_len != 0 {
+            let lines = if user & ((1 << 15) | (1 << 13)) != 0 {
+                Lines::QUAD
+            } else if user & ((1 << 14) | (1 << 12)) != 0 {
+                Lines::DUAL
+            } else {
+                Lines::SINGLE
+            };
+            // Two idle clocks before a quad data-only frame occupy one
+            // whole buffer byte. A separate short command already accounts
+            // for those clocks on transactions with a command phase.
+            if cs == Some(ChipSelect(1))
+                && lines == Lines::QUAD
+                && user & (7 << 29) == 0
+                && self.delayed_psram_clock()
+            {
+                tx.remove(0);
+            }
+            data = Some((lead..tx.len(), lines));
+        }
         let rx = if duplex {
-            let all = self.frame_wide(cs, &tx, tx.len(), true, dummy);
+            let all = self.frame_wide(cs, &tx, tx.len(), true, [dummy, data]);
             all[lead.min(all.len())..].to_vec()
         } else {
-            self.frame_wide(cs, &tx, miso_len, false, dummy)
+            self.frame_wide(cs, &tx, miso_len, false, [dummy, data])
         };
         if miso_len > 0 || duplex {
             let data = &rx[..rx.len().min(if duplex {
@@ -893,13 +944,14 @@ impl Spi {
     /// A controller with `layout` on `bus`.
     #[must_use]
     pub fn with_bus(layout: Layout, bus: Arc<SpiBus>) -> Spi {
-        Spi::build(layout, bus, None, None)
+        Spi::build(layout, bus, None, None, None)
     }
 
     fn build(
         layout: Layout,
         bus: Arc<SpiBus>,
         space_name: Option<String>,
+        psram_clk_pin: Option<u32>,
         gdma: Option<(Arc<GdmaLink>, Peripheral)>,
     ) -> Spi {
         let shared = Arc::new(Shared {
@@ -909,6 +961,7 @@ impl Spi {
             irq: OutPin::default(),
             space: Mutex::new(None),
             space_name,
+            psram_clk_pin,
             gdma,
         });
         let region: RegionRef = Arc::new(Region::io(
@@ -932,6 +985,11 @@ impl Spi {
         let layout = Layout::from_name(r.or_enum("layout", "esp32", Layout::NAMES)?);
         let bus_name = r.require_str("bus")?.to_string();
         let space_name = r.optional_str("space")?.map(ToString::to_string);
+        let psram_clk_pin = props
+            .contains("psram-clk-pin")
+            .then(|| r.require_range("psram-clk-pin", 0u64..=39))
+            .transpose()?
+            .map(|p| p as u32);
         let dma = r.optional_str("dma")?.map(ToString::to_string);
         let peripheral = r.or_range("dma-peripheral", 0u64, 0..=1)? as u8;
         r.finish()?;
@@ -940,7 +998,7 @@ impl Spi {
             Some(name) => Some((gdma::attach(props, &name)?, Peripheral(peripheral))),
             None => None,
         };
-        Ok(Spi::build(layout, bus, space_name, gdma))
+        Ok(Spi::build(layout, bus, space_name, psram_clk_pin, gdma))
     }
 
     /// Give the DMA its address space.
@@ -978,6 +1036,12 @@ pub static CLASS: DeviceClass = DeviceClass {
             kind: ValueKind::Str,
             required: false,
             summary: "the address space its DMA reads and writes (ESP32 layout)",
+        },
+        PropertySpec {
+            name: "psram-clk-pin",
+            kind: ValueKind::Uint,
+            required: false,
+            summary: "ESP32 GPIO driving the CS1 PSRAM clock",
         },
         PropertySpec {
             name: "dma",
@@ -1093,6 +1157,7 @@ pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
         .prop(PropSchema::new("layout", ValueKind::Str).values(Layout::NAMES))
         .prop(PropSchema::new("bus", ValueKind::Str))
         .prop(PropSchema::new("space", ValueKind::Str))
+        .prop(PropSchema::new("psram-clk-pin", ValueKind::Uint).range(0, 39))
         .prop(PropSchema::new("dma", ValueKind::Str))
         .prop(PropSchema::new("dma-peripheral", ValueKind::Uint).range(0, 1))
         .region("")

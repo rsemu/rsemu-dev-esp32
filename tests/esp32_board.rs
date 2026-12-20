@@ -395,3 +395,57 @@ fn pro_software_reset_reenters_the_loader_from_the_rom_call() {
         assert_eq!(b.peek(0x3ff4_8034) & 0x3f, 0x0c, "software CPU reset");
     }
 }
+
+/// PSRAM retains its bus mode across a CPU restart. An ESP32 driver must
+/// leave QPI before it can read the ID in single-line SPI mode again.
+#[test]
+fn spi1_can_leave_qpi_on_both_psram_clock_routes() {
+    use rsemu_core::space::MemAttrs;
+    use rsemu_core::value::Width;
+
+    let b = jade();
+    let mem = b.machine.space("mem").unwrap();
+    let store = |addr: u32, v: u32| {
+        mem.write(u64::from(addr), Width::U32, u64::from(v), MemAttrs::DEFAULT)
+            .unwrap();
+    };
+    let spi = |off: u32, value| store(0x3ff4_2000 + off, value);
+    spi(0x34, 5); // CS1
+    let read_id = || {
+        spi(0x1c, 0xd000_0000);
+        spi(0x20, 23 << 26);
+        spi(0x24, (7 << 28) | 0x9f);
+        spi(0x04, 0);
+        spi(0x2c, 31);
+        spi(0, 1 << 18);
+        b.peek(0x3ff4_2080) & 0xff_ffff
+    };
+    let send = |word, bits: u32, mode| {
+        spi(0x1c, (1 << 27) | mode);
+        spi(0x28, bits - 1);
+        spi(0x80, word);
+        spi(0, 1 << 18);
+    };
+    const QIO: u32 = 1 << 15;
+    let id = 0x20_5d0d;
+    assert_eq!(read_id(), id);
+    send(0x35, 8, 0);
+    send(0xf5, 8, 0); // single-line F5 is ignored
+    assert_eq!(read_id(), 0xff_ffff);
+    send(0xf500, 16, QIO); // no clock delay on the direct route
+    assert_eq!(read_id(), 0xff_ffff);
+    send(0xf5, 8, QIO);
+    assert_eq!(read_id(), id);
+
+    // Two clocks of pad delay through the GPIO matrix, ESP-IDF v5.1.2
+    // components/esp_psram/esp32/esp_psram_impl_quad.c (DCLK at 40 MHz).
+    send(0x35, 8, 0);
+    for (pin, signal) in [(28, 0), (29, 224), (17, 225)] {
+        store(0x3ff4_4530 + pin * 4, signal);
+    }
+    for (signal, pin) in [(224, 28), (225, 29)] {
+        store(0x3ff4_4130 + signal * 4, 0x80 | pin);
+    }
+    send(0xf500, 16, QIO);
+    assert_eq!(read_id(), id);
+}
