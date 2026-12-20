@@ -10,6 +10,12 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.11](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.10...v0.2.11) - 2026-12-20
+
+### Added
+
+- *(esp32s3)* boot encrypted synthetic images and route ROM writes through SPI1
+- *(esp32s3)* encrypt SPI1 flash programs and cached external memory with XTS-AES-128
 ## [0.2.10](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.9...v0.2.10) - 2026-12-20
 
 ### Fixed
