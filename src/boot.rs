@@ -119,9 +119,11 @@ use alloc::vec::Vec;
 
 use super::Chip;
 use rsemu_bus::spi::{ChipSelect, SpiBus, buses};
-use rsemu_core::device::{Device, DeviceClass, ExportId, PropertySpec, RealizeCtx, ResetKind};
+use rsemu_core::device::{
+    Device, DeviceClass, Export, ExportId, PropertySpec, RealizeCtx, ResetKind,
+};
 use rsemu_core::error::{Error, Result};
-use rsemu_core::machine::{BindCtx, Instance};
+use rsemu_core::machine::{BindCtx, Instance, Machine};
 use rsemu_core::props::{Media, Props, ValueKind};
 use rsemu_core::space::{
     AddressSpace, MemAttrs, RamStore, Region, RegionRef, RequesterId, RomStore, RomWrite,
@@ -708,6 +710,33 @@ pub struct Report {
     pub bootloader: bool,
 }
 
+/// A completed invocation of the image loader, successful or otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Attempt {
+    /// One-based invocation number on this machine, including failures.
+    pub number: u64,
+    /// Image placement or the reason the loader parked the PRO core.
+    pub result: ::core::result::Result<Report, String>,
+}
+
+/// Read-only export of the last loader attempt, as an opaque [`Attempt`].
+pub const LAST_ATTEMPT: ExportId = ExportId(0x8e32);
+
+/// Inspect a board's boot stand-in (`path = "boot"` on both stock boards).
+///
+/// Compare the attempt number before and after a CPU reset to tell a
+/// missing restart from a loader failure. Returns `None` for an unknown
+/// device or before the first completed attempt since build or restore.
+/// Restore clears the result and preserves the local attempt counter.
+#[must_use]
+pub fn last_attempt(machine: &Machine, path: &str) -> Option<Arc<Attempt>> {
+    let Export::Opaque(value) = machine.device(path)?.device().export(LAST_ATTEMPT)? else {
+        return None;
+    };
+    value.downcast().ok()
+}
+
 /// What the boot loads ([`Boot`]'s `boot` property).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -739,8 +768,15 @@ struct Binding {
     space: Option<Arc<AddressSpace>>,
     requester: RequesterId,
     cells: [Option<Arc<AtomicU64>>; 2],
-    report: Option<Report>,
-    error: Option<String>,
+    attempts: u64,
+    last: Option<::core::result::Result<Report, String>>,
+}
+
+impl Binding {
+    fn record(&mut self, result: ::core::result::Result<Report, String>) {
+        self.attempts = self.attempts.saturating_add(1);
+        self.last = Some(result);
+    }
 }
 
 /// What the boot needs when it runs: at reset, and — with the ROM model —
@@ -921,13 +957,15 @@ impl Boot {
     /// What the last boot did, if it found an image.
     #[must_use]
     pub fn last_report(&self) -> Option<Report> {
-        self.inner.binding.lock().report.clone()
+        let b = self.inner.binding.lock();
+        b.last.as_ref()?.as_ref().ok().cloned()
     }
 
     /// Why the last boot found nothing to boot, if it did not.
     #[must_use]
     pub fn last_error(&self) -> Option<String> {
-        self.inner.binding.lock().error.clone()
+        let b = self.inner.binding.lock();
+        b.last.as_ref()?.as_ref().err().cloned()
     }
 
     /// Every call into the stand-in ROM the behavioural model could not
@@ -972,17 +1010,7 @@ impl Inner {
     fn boot_now(&self, space: &AddressSpace, attrs: MemAttrs) -> bool {
         let result = self.boot_into(space, attrs.requester);
         let ok = result.is_ok();
-        let mut b = self.binding.lock();
-        match result {
-            Ok(report) => {
-                b.report = Some(report);
-                b.error = None;
-            }
-            Err(e) => {
-                b.report = None;
-                b.error = Some(e);
-            }
-        }
+        self.binding.lock().record(result);
         ok
     }
 
@@ -1006,7 +1034,8 @@ impl Inner {
                 .map_err(|e| format!("cannot read the flash: {e}"))
             },
         };
-        let image = Image::decode(&mut source)?;
+        let image =
+            Image::decode(&mut source).map_err(|e| format!("flash offset {offset:#x}: {e}"))?;
         Ok((source.bytes, image))
     }
 
@@ -1038,31 +1067,23 @@ impl Inner {
             return;
         }
         let result = self.boot_into(&space, requester);
-        let mut b = self.binding.lock();
-        match result {
-            Ok(report) => {
-                if let Some(cell) = &cells[0] {
-                    cell.store(
-                        u64::from(self.part.trampoline + PRO_ENTRY),
-                        Ordering::Relaxed,
-                    );
-                }
-                if let Some(cell) = &cells[1]
-                    && !self.rom_image
-                {
-                    cell.store(
-                        u64::from(self.part.trampoline + APP_ENTRY),
-                        Ordering::Relaxed,
-                    );
-                }
-                b.report = Some(report);
-                b.error = None;
+        if result.is_ok() {
+            if let Some(cell) = &cells[0] {
+                cell.store(
+                    u64::from(self.part.trampoline + PRO_ENTRY),
+                    Ordering::Relaxed,
+                );
             }
-            Err(e) => {
-                b.report = None;
-                b.error = Some(e);
+            if let Some(cell) = &cells[1]
+                && !self.rom_image
+            {
+                cell.store(
+                    u64::from(self.part.trampoline + APP_ENTRY),
+                    Ordering::Relaxed,
+                );
             }
         }
+        self.binding.lock().record(result);
     }
 
     fn boot_into(
@@ -1251,6 +1272,17 @@ impl Device for Boot {
         self.run();
     }
 
+    fn export(&self, which: ExportId) -> Option<Export> {
+        if which != LAST_ATTEMPT {
+            return None;
+        }
+        let b = self.inner.binding.lock();
+        Some(Export::Opaque(Arc::new(Attempt {
+            number: b.attempts,
+            result: b.last.clone()?,
+        })))
+    }
+
     fn region(&self, name: &str) -> Option<RegionRef> {
         match name {
             "" | "rom" => Some(Arc::clone(&self.rom)),
@@ -1286,13 +1318,16 @@ impl Device for Boot {
                     "{CLASS_NAME}: the snapshot has no ROM model state"
                 )));
             }
-            return m.load(r);
+            m.load(r)?;
+            self.inner.binding.lock().last = None;
+            return Ok(());
         }
         if has != 0 {
             return Err(Error::State(format!(
                 "{CLASS_NAME}: the snapshot has ROM model state this build cannot take"
             )));
         }
+        self.inner.binding.lock().last = None;
         Ok(())
     }
 }

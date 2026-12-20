@@ -1,6 +1,7 @@
 //! Classic ESP32 SPI1, cache, boot and ROM integration on synthetic NOR.
 use super::*;
 use rsemu_core::{space::MemAttrs, value::Width};
+use rsemu_dev_esp32::boot::last_attempt;
 
 const CTRL: u32 = 0x3ff0_00c8;
 const ENC: u32 = 0x3ff5_b000;
@@ -155,6 +156,9 @@ fn both_reset_calls_reload_from_either_offset() {
         for offset in [0x1000, APP_OFFSET] {
             let mut b = installed(offset, program::early_reset_image(system));
             b.run_us(2000, &mut Vec::new());
+            let attempt = last_attempt(&b.machine, "boot").unwrap();
+            assert_eq!(attempt.number, 2);
+            assert_eq!(attempt.result.as_ref().unwrap().offset, u64::from(offset));
             assert_eq!(b.peek(0x3ff4_804c), 2);
             assert_eq!(b.peek(ESP32.dram), 0x1234_5678);
             assert_eq!(b.peek(0x3ff4_8034) & 0xfff, reason | (reason << 6));
@@ -188,4 +192,39 @@ fn storage_configuration_is_fixed_across_fuse_program_and_restore() {
     assert_eq!(b.peek(FUSE + 0x18) & 3, 0);
     let mut fresh = encrypted_board("4815", &[]);
     fresh.machine.load(&b.machine.save().unwrap()).unwrap();
+}
+
+#[test]
+fn distinguish_a_missing_reset_from_a_failed_image_reload() {
+    let (image, _) = program::restart_image();
+    let mut b = installed(APP_OFFSET, image);
+    assert!(last_attempt(&b.machine, "boot").is_none());
+    b.run_us(2000, &mut Vec::new());
+    let loaded = last_attempt(&b.machine, "boot").unwrap();
+    assert_eq!(loaded.number, 1);
+    assert_eq!(
+        loaded.result.as_ref().unwrap().offset,
+        u64::from(APP_OFFSET)
+    );
+    assert!(last_attempt(&b.machine, "cpu0").is_none());
+    let saved = b.machine.save().unwrap();
+    let reset = b.peek(0x3ff4_8000) | (1 << 5);
+    // Erasing the header leaves the CPU running until it requests a reset.
+    wr(&b, SPI1, 1 << 30);
+    wr(&b, SPI1 + 4, APP_OFFSET);
+    wr(&b, SPI1, 1 << 24);
+    assert_eq!(last_attempt(&b.machine, "boot").unwrap(), loaded);
+    wr(&b, 0x3ff4_8000, reset);
+    b.run_us(2000, &mut Vec::new());
+    let failed = last_attempt(&b.machine, "boot").unwrap();
+    assert_eq!(failed.number, 2);
+    assert!(failed.result.as_ref().unwrap_err().contains("0x10000"));
+    assert_eq!(b.peek(0x3ff4_8034) & 63, 12);
+    b.machine.load(&saved).unwrap();
+    assert!(last_attempt(&b.machine, "boot").is_none());
+    wr(&b, 0x3ff4_8000, reset);
+    b.run_us(2000, &mut Vec::new());
+    let again = last_attempt(&b.machine, "boot").unwrap();
+    assert_eq!(again.number, 3);
+    assert_eq!(again.result, loaded.result);
 }

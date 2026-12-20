@@ -105,6 +105,14 @@ calls the address ESP-IDF gives `ets_set_appcpu_boot_addr`, kept in
 It polls the register until it is nonzero. ESP-IDF can release the APP
 core before publishing its entry address, including on a software restart.
 
+A PRO program counter at `0x40000400` can mean the ROM is waiting for a
+reset or the loader failed to find an image. In an embedded frontend, use
+`rsemu_dev_esp32::boot::last_attempt(&machine, "boot")` before reset and
+again after stepping. The number increases each time the loader returns.
+The result holds the selected offset and entry on success or a diagnostic
+on failure. Loading a snapshot clears the result and retains the local
+counter. No diagnostic state is written to the snapshot.
+
 ## The ROM model
 
 The stand-in ROM is zeros — `ILL` at every address — apart from the ISA
