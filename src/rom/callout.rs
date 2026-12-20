@@ -92,10 +92,11 @@ pub(super) enum Kind {
     SysTimes,
     Creat,
     Sinit,
+    Cleanup,
 }
 
 /// Every kind, in entry order.
-pub(super) const KINDS: [Kind; 24] = [
+pub(super) const KINDS: [Kind; 25] = [
     Kind::Printf,
     Kind::Qsort,
     Kind::Sfp,
@@ -120,6 +121,7 @@ pub(super) const KINDS: [Kind; 24] = [
     Kind::SysTimes,
     Kind::Creat,
     Kind::Sinit,
+    Kind::Cleanup,
 ];
 
 impl Kind {
@@ -201,7 +203,7 @@ pub(super) fn assemble(base: u32) -> (Helpers, Vec<u8>) {
     a.align(4, 0);
     let next = a.label();
     let done = a.label();
-    for _ in KINDS {
+    let emit_entry = |a: &mut Asm, h: &mut Helpers| {
         let entry = a.here();
         a.entry(1, FRAME);
         let setup = a.here();
@@ -209,6 +211,12 @@ pub(super) fn assemble(base: u32) -> (Helpers, Vec<u8>) {
         a.j(next);
         a.align(4, 0);
         h.entries.push((entry, setup));
+    };
+    // Snapshots can hold a PC or return address inside the helper loop.
+    // Keep its original 24 entries in front and append new ones after it.
+    let (original, added) = KINDS.split_at(24);
+    for _ in original {
+        emit_entry(&mut a, &mut h);
     }
     a.bind(next);
     // Name a15 before the trap writes a8..a13: the reference makes the
@@ -225,6 +233,10 @@ pub(super) fn assemble(base: u32) -> (Helpers, Vec<u8>) {
     a.j(next);
     a.bind(done);
     a.retw();
+    a.align(4, 0);
+    for _ in added {
+        emit_entry(&mut a, &mut h);
+    }
     (h, a.finish())
 }
 

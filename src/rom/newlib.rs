@@ -1,6 +1,6 @@
 //! The ROMs' newlib: the syscall stubs that reach ESP-IDF's syscall table,
 //! and the stdio core the ESP32's ROM carries (`__sfp`, `__swrite` and
-//! friends, `_fflush_r`, `_fclose_r`, `__swbuf_r`), which ESP-IDF links by
+//! friends, `_fflush_r`, `_fclose_r`, `_cleanup_r`, `__swbuf_r`), which ESP-IDF links by
 //! strong assignment (`esp32.rom.newlib-funcs.ld`) and calls from the
 //! toolchain's `fopen`, `vfprintf` and `putc`.
 //!
@@ -50,6 +50,7 @@ pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
         ("_fflush_r", fflush_r),
         ("fflush", fflush),
         ("_fclose_r", fclose_r),
+        ("_cleanup_r", cleanup_r),
         ("fclose", fclose),
         ("__swbuf_r", swbuf_r),
         ("__swbuf", swbuf),
@@ -290,6 +291,9 @@ fn fflush(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
 fn fclose_r(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     callout(rom, c, Kind::Fclose)
 }
+fn cleanup_r(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
+    callout(rom, c, Kind::Cleanup)
+}
 fn fclose(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     callout(rom, c, Kind::FcloseNr)
 }
@@ -513,6 +517,7 @@ pub(super) fn step(
         Kind::Sflush => sflush_step(c, f, result),
         Kind::Flush => flush_step(rom, c, f, result, f.arg(0), f.arg(1)),
         Kind::Fflush => fflush_step(rom, c, f, result),
+        Kind::Cleanup => cleanup_step(rom, c, f),
         Kind::Fclose | Kind::FcloseNr => fclose_step(rom, c, kind, f, result),
         Kind::Swbuf | Kind::SwbufNr => swbuf_step(rom, c, kind, f, result),
         Kind::Strdup | Kind::StrdupNr | Kind::Strndup | Kind::StrndupNr => {
@@ -742,15 +747,53 @@ fn fflush_step(rom: &Rom, c: &mut NativeCall<'_, '_>, f: &mut Frame, result: Opt
             f.set(3, 0);
             f.set(4, 0);
             f.set(0, 2);
-            walk_next(rom, c, f, None)
+            walk_next(rom, c, f, None, "_fflush_r")
         }
-        2 => walk_next(rom, c, f, result),
+        2 => walk_next(rom, c, f, result, "_fflush_r"),
         _ => Step::Return(result.unwrap_or(0)),
     }
 }
 
-/// The next stream of `fflush(NULL)`'s walk.
-fn walk_next(rom: &Rom, c: &mut NativeCall<'_, '_>, f: &mut Frame, result: Option<u32>) -> Step {
+/// `_cleanup_r(ptr)`: close the reent's streams (newlib `findfp.c`).
+/// In the small layout `__sinit` obtains the standard streams from the
+/// global pool, outside the task's own glue. Check ownership before
+/// closing them, as another task can share a pointer or reuse a slot.
+/// States 0..2 visit those pointers. State 3 starts the local glue walk.
+fn cleanup_step(rom: &Rom, c: &mut NativeCall<'_, '_>, f: &mut Frame) -> Step {
+    let ptr = f.arg(0);
+    if ptr == 0 {
+        return Step::Return(0);
+    }
+    while f.st(0) < 3 {
+        let i = f.st(0);
+        f.set(0, i + 1);
+        let fp = rd(c, ptr + R_STDIN + 4 * i);
+        if fp != 0 && rd(c, fp + file::DATA) == ptr && open_stream(c, fp) {
+            return Step::Call(rom_fn(rom, "_fclose_r"), [ptr, fp, 0, 0]);
+        }
+    }
+    if f.st(0) == 3 {
+        f.set(0, 4);
+        f.set(1, ptr);
+        f.set(2, ptr + R_GLUE);
+    }
+    // Cleanup returns void. A failed close must not stop the walk.
+    walk_next(rom, c, f, None, "_fclose_r")
+}
+
+fn open_stream(c: &mut NativeCall<'_, '_>, fp: u32) -> bool {
+    !matches!(rd16(c, fp + file::FLAGS), 0 | 0xffff)
+}
+
+/// The next active stream of a reent's glue chain. Word 1 is the reent,
+/// 2 the glue, 3 the slot and 4 the accumulated result.
+fn walk_next(
+    rom: &Rom,
+    c: &mut NativeCall<'_, '_>,
+    f: &mut Frame,
+    result: Option<u32>,
+    callback: &str,
+) -> Step {
     if result.is_some_and(|r| r != 0) {
         f.set(4, EOF);
     }
@@ -765,9 +808,8 @@ fn walk_next(rom: &Rom, c: &mut NativeCall<'_, '_>, f: &mut Frame, result: Optio
             let fp = rd(c, g + 8) + k * file::SIZE;
             f.set(2, g);
             f.set(3, k + 1);
-            let flags = rd16(c, fp + file::FLAGS);
-            if flags != 0 && flags != 0xffff {
-                return Step::Call(rom_fn(rom, "_fflush_r"), [f.st(1), fp, 0, 0]);
+            if open_stream(c, fp) {
+                return Step::Call(rom_fn(rom, callback), [f.st(1), fp, 0, 0]);
             }
             k += 1;
             continue;

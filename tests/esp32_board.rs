@@ -193,3 +193,94 @@ fn a_qio_bootloader_can_select_the_flash_pins() {
     b.run_us(1_000, &mut Vec::new());
     assert_eq!(b.peek(ESP32.dram), 1);
 }
+
+#[test]
+fn task_cleanup_closes_its_own_streams_through_the_rom() {
+    use rsemu_cpu_xtensa::asm::Asm;
+    use rsemu_dev_esp32::boot::build_image;
+
+    // A global reent with four FILE slots. __sinit takes three for the
+    // task's standard streams. The fourth belongs to another task.
+    let task = ESP32.dram;
+    let global = task + 0x100;
+    let files = task + 0x200;
+    let local = task + 0x400;
+    let table = task + 0x500;
+    let mut a = Asm::new(ESP32.iram);
+    let arg = a.mark();
+    a.word(task);
+    let init = a.mark();
+    a.word(0x4000_1e38);
+    let stub = a.here();
+    a.entry(1, 32);
+    a.movi(2, 0);
+    a.retw();
+    a.align(4, 0);
+    let close = a.here();
+    a.entry(1, 32);
+    a.l32i(4, 2, 240);
+    a.addi(4, 4, 1);
+    a.s32i(4, 2, 240);
+    a.movi(2, -1); // A close error must not stop cleanup.
+    a.retw();
+    a.align(4, 0);
+    let pc = a.here();
+    a.entry(1, 64);
+    a.l32r(10, arg);
+    a.l32r(8, init);
+    a.callx(2, 8);
+    a.l32r(10, arg);
+    // __sinit leaves the task's own glue empty. Add another FILE there.
+    a.movi(4, 1);
+    a.s32i(4, 10, 220);
+    a.l32i(4, 10, 248);
+    a.s32i(4, 10, 224);
+    a.l32i(8, 10, 40); // task->__cleanup
+    a.callx(2, 8);
+    // The closed slots must not be visited a second time.
+    a.l32r(10, arg);
+    a.l32i(8, 10, 40);
+    a.callx(2, 8);
+    a.l32r(4, arg);
+    a.movi(5, 1);
+    a.s32i(5, 4, 244);
+    let spin = a.mark();
+    a.j(spin);
+
+    let mut data = vec![0; 0x600];
+    let mut set = |at, word: u32| {
+        let i = (at - task) as usize;
+        data[i..i + 4].copy_from_slice(&word.to_le_bytes());
+    };
+    set(global + 216 + 4, 4);
+    set(global + 216 + 8, files);
+    set(files + 3 * 104 + 12, 4);
+    set(task + 248, local);
+    set(local + 12, 4);
+    set(local + 48, close);
+    for slot in [25, 27, 29, 33] {
+        set(table + 4 * slot, stub); // newlib lock callbacks
+    }
+    set(table + 4 * 19, close);
+    let image = build_image(
+        0,
+        pc,
+        &[
+            (ESP32.iram, a.finish()),
+            (task, data),
+            (0x3ffa_e0b0, global.to_le_bytes().to_vec()),
+            (0x3ffa_e024, table.to_le_bytes().to_vec()),
+        ],
+    );
+    let mut b = board("esp32", &flash_with(&image), (135, 240));
+    let mut out = Vec::new();
+    b.run_us(1_000, &mut out);
+    assert_eq!(b.peek(task + 40), 0x4000_1d48);
+    assert_eq!(b.peek(task + 244), 1, "{}", String::from_utf8_lossy(&out));
+    assert_eq!(b.peek(task + 240), 4);
+    for i in 0..3 {
+        assert_eq!(b.peek(files + 104 * i + 12) & 0xffff, 0);
+    }
+    assert_eq!(b.peek(files + 3 * 104 + 12), 4);
+    assert_eq!(b.peek(local + 12), 0);
+}
