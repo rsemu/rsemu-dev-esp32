@@ -10,6 +10,15 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.7](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.6...v0.2.7) - 2026-12-20
+
+### Added
+
+- *(rom)* model S3 eFuse staging reset and RS check bytes
+
+### Fixed
+
+- *(efuse)* restore the ESP32 and S3 read and program opcodes
 ## [0.2.6](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.5...v0.2.6) - 2026-12-20
 
 ### Fixed
