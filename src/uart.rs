@@ -9,6 +9,9 @@
 //!   (`0x6000_0000` for UART0), which a machine file maps as a second window.
 //! * `UART_STATUS_REG`'s FIFO counts (ESP32: `RXFIFO_CNT` 7:0, `TXFIFO_CNT`
 //!   23:16; S3: 9:0 and 25:16) with the line-level bits idle.
+//! * On the ESP32, the read and write positions in `UART_MEM_TX_STATUS_REG`
+//!   and `UART_MEM_RX_STATUS_REG` (registers 19.24–25). The pointers are
+//!   equal both when empty and when full, as ESP-IDF's UART driver expects.
 //! * The interrupt quartet (`INT_RAW` `0x04`, `INT_ST` `0x08`, `INT_ENA`
 //!   `0x0c`, `INT_CLR` `0x10`) for `RXFIFO_FULL` (bit 0), `TXFIFO_EMPTY`
 //!   (bit 1), `RXFIFO_TOUT` (bit 8) and `TX_DONE` (bit 14), and one `irq`
@@ -73,6 +76,8 @@ const INT_CLR: u32 = 0x10;
 const STATUS: u32 = 0x1c;
 const CONF0: u32 = 0x20;
 const CONF1: u32 = 0x24;
+const MEM_TX_STATUS: u32 = 0x5c;
+const MEM_RX_STATUS: u32 = 0x60;
 const ID_S3: u32 = 0x80;
 
 /// `RXFIFO_FULL_INT`.
@@ -202,10 +207,29 @@ impl State {
         let c0 = self.reg(CONF0);
         if c0 & RXFIFO_RST != 0 {
             self.rx.clear();
+            if chip == Chip::Esp32 {
+                self.regs[(MEM_RX_STATUS / 4) as usize] = 0;
+            }
         }
         if c0 & TXFIFO_RST != 0 {
             self.tx.clear();
+            if chip == Chip::Esp32 {
+                self.regs[(MEM_TX_STATUS / 4) as usize] = 0;
+            }
         }
+    }
+
+    // The read pointer lives in the register file, and so survives a
+    // snapshot. Derive the write pointer from the actual FIFO occupancy.
+    fn advance_read(&mut self, off: u32) {
+        let slot = &mut self.regs[(off / 4) as usize];
+        *slot = (((*slot >> 2) + 1) % FIFO_DEPTH as u32) << 2;
+    }
+
+    fn mem_status(&self, off: u32, len: usize) -> u32 {
+        let rd = (self.reg(off) >> 2) % FIFO_DEPTH as u32;
+        let wr = (rd + len as u32) % FIFO_DEPTH as u32;
+        (wr << 13) | (rd << 2)
     }
 
     fn status(&self, chip: Chip) -> u32 {
@@ -247,6 +271,9 @@ impl Regs {
                 break;
             }
             s.tx.pop_front();
+            if self.chip == Chip::Esp32 {
+                s.advance_read(MEM_TX_STATUS);
+            }
         }
         if had && s.tx.is_empty() {
             s.ints.raw |= INT_TX_DONE;
@@ -290,6 +317,9 @@ impl Block for Regs {
                         s.rx.pop_front()
                     };
                     if !debug {
+                        if self.chip == Chip::Esp32 && b.is_some() {
+                            s.advance_read(MEM_RX_STATUS);
+                        }
                         s.update(self.chip);
                     }
                     u32::from(b.unwrap_or(0))
@@ -299,6 +329,8 @@ impl Block for Regs {
                 INT_ENA => s.ints.ena,
                 INT_CLR => 0,
                 STATUS => s.status(self.chip),
+                MEM_RX_STATUS if self.chip == Chip::Esp32 => s.mem_status(offset, s.rx.len()),
+                MEM_TX_STATUS if self.chip == Chip::Esp32 => s.mem_status(offset, s.tx.len()),
                 ID_S3 if self.chip == Chip::Esp32S3 => s.reg(ID_S3) & !REG_UPDATE,
                 o => s.reg(o),
             }
@@ -322,6 +354,7 @@ impl Block for Regs {
                     }
                 }
                 INT_RAW | INT_ST | STATUS => {}
+                MEM_RX_STATUS | MEM_TX_STATUS if self.chip == Chip::Esp32 => {}
                 INT_ENA => s.ints.ena = merge(s.ints.ena, value, mask),
                 INT_CLR => s.ints.raw &= !(value & mask),
                 o => {

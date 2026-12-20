@@ -71,3 +71,56 @@ fn a_snapshot_round_trips() {
     snapshot_round_trip(&u, &restored, CLASS_NAME, STATE_VERSION);
     assert_eq!(restored.peek(FIFO), u32::from(b'a'));
 }
+
+#[test]
+fn esp32_rx_pointers_track_fifo_wrap_debug_and_restore() {
+    let (u, port, _) = uart(Chip::Esp32);
+    let status = |rd: u32, wr: u32| (rd << 2) | (wr << 13);
+    port.feed(&[0x55; 30]);
+    u.pump();
+    assert_eq!(u.peek(0x60), status(0, 30));
+    u.regs.write(0x60, !0, !0);
+    assert_eq!(u.peek(FIFO), 0x55);
+    assert_eq!(u.peek(0x60), status(0, 30));
+    for _ in 0..29 {
+        assert_eq!(u.regs.read(FIFO, false), 0x55);
+    }
+    assert_eq!(u.peek(0x60), status(29, 30));
+    port.feed(&[0x66; 127]);
+    u.pump();
+    // ESP-IDF uses the count only to distinguish full from empty.
+    assert_eq!(u.peek(0x60), status(29, 29));
+    assert_eq!(u.peek(STATUS) & 0xff, 128);
+    let (v, _, _) = uart(Chip::Esp32);
+    snapshot_round_trip(&u, &v, CLASS_NAME, STATE_VERSION);
+    assert_eq!(v.regs.read(FIFO, false), 0x55);
+    assert_eq!(v.peek(0x60), status(30, 29));
+    for _ in 0..127 {
+        assert_eq!(v.regs.read(FIFO, false), 0x66);
+    }
+    assert_eq!(v.regs.read(FIFO, false), 0);
+    assert_eq!(v.peek(STATUS) & 0xff, 0);
+    assert_eq!(v.peek(0x60), status(29, 29));
+    v.regs.write(CONF0, RXFIFO_RST, RXFIFO_RST);
+    assert_eq!(v.peek(0x60), 0);
+}
+
+#[test]
+fn esp32_tx_pointers_advance_when_the_host_accepts_a_byte() {
+    use rsemu_core::host::chardev::PORT_CAPACITY;
+    let (u, port, _) = uart(Chip::Esp32);
+    port.write(&alloc::vec![0; PORT_CAPACITY]);
+    u.regs.write(FIFO, 0x12, !0);
+    assert_eq!(u.peek(0x5c), 1 << 13);
+    assert_eq!(port.drain().len(), PORT_CAPACITY);
+    u.pump();
+    assert_eq!(port.drain(), [0x12]);
+    assert_eq!(u.peek(0x5c), (1 << 13) | (1 << 2));
+    u.regs.write(CONF0, TXFIFO_RST, TXFIFO_RST);
+    assert_eq!(u.peek(0x5c), 0);
+
+    let (s3, _, _) = uart(Chip::Esp32S3);
+    s3.regs.write(FIFO, 0x12, !0);
+    assert_eq!(s3.peek(0x5c), 0x32b);
+    assert_eq!(s3.peek(0x60), 0x0014_0012);
+}
