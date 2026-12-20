@@ -21,6 +21,8 @@
 //!   matrix's sources 79 to 82.
 //! * `SYSTEM_SYSCLK_CONF`'s read-only `CLK_XTAL_FREQ` (bits 18:12) reads the
 //!   crystal in MHz, 40 on every ESP32-S3 module.
+//! * `SYSTEM_EXTERNAL_DEVICE_ENCRYPT_DECRYPT_CONTROL_REG` (0x04c) bit 0
+//!   enables manual XTS-AES encryption on SPI1.
 //! * Everything else — peripheral clock and reset enables, the RSA and
 //!   cache power-down bits, the PVT monitors — is **stored**, with the
 //!   header's reset values, and changes nothing.
@@ -97,6 +99,7 @@ fn reset_regs() -> Vec<u32> {
 }
 
 struct Regs {
+    xts: Arc<super::xts::Link>,
     words: Mutex<Vec<u32>>,
     app_reset: OutPin,
     app_hold: OutPin,
@@ -115,6 +118,9 @@ impl Regs {
             let w = self.words.lock();
             let from: [bool; 4] =
                 ::core::array::from_fn(|i| w[(FROM_CPU_0 / 4) as usize + i] & 1 != 0);
+            // SYSTEM_EXTERNAL_DEVICE_ENCRYPT_DECRYPT_CONTROL_REG,
+            // SYSTEM_ENABLE_SPI_MANUAL_ENCRYPT (ESP32-S3 TRM §23.4.5).
+            self.xts.enable_manual(w[0x4c / 4] & 1 != 0);
             (w[0], from)
         };
         let resetting = c0 & RESETING != 0;
@@ -154,7 +160,7 @@ impl Block for Regs {
             let slot = &mut w[(offset / 4) as usize];
             *slot = merge(*slot, value, mask);
         }
-        if matches!(offset, CORE_1_CONTROL_0 | FROM_CPU_0..=0x03c) {
+        if matches!(offset, CORE_1_CONTROL_0 | FROM_CPU_0..=0x03c | 0x4c) {
             self.refresh();
         }
     }
@@ -182,7 +188,12 @@ impl System {
     /// SYSTEM out of reset.
     #[must_use]
     pub fn with_defaults() -> System {
+        Self::with_xts(Arc::default())
+    }
+
+    fn with_xts(xts: Arc<super::xts::Link>) -> Self {
         let regs = Arc::new(Regs {
+            xts,
             words: Mutex::with_rank(LockRank::DEVICE, reset_regs()),
             app_reset: OutPin::default(),
             app_hold: OutPin::default(),
@@ -203,7 +214,7 @@ impl System {
     /// If any property was given.
     pub fn new(props: &Props) -> Result<System> {
         props.reader().finish()?;
-        Ok(System::with_defaults())
+        Ok(System::with_xts(super::xts::Link::attach(props)?))
     }
 
     /// A register, as a debugger reads it.

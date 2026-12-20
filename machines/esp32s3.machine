@@ -100,6 +100,7 @@ machine "esp32s3" {
 
   # -- system blocks -----------------------------------------------------------
   object system "esp32s3.system" { }
+  object xts "esp32s3.xts" { }
   object intmatrix "esp32s3.intmatrix" { }
   object rtc    "esp32.rtc-cntl" { chip = "esp32s3", clock = slowclk }
   object efuse  "esp32.efuse" {
@@ -119,7 +120,7 @@ machine "esp32s3" {
   object timg1    "esp32.timg" { chip = "esp32s3", index = 1, clock = apb }
   object systimer "esp32s3.systimer" { clock = stclk }
   object spi0     "esp32.spi"  { layout = "esp32s3-mem", bus = "flash" }
-  object spi1     "esp32.spi"  { layout = "esp32s3-mem", bus = "flash" }
+  object spi1     "esp32.spi"  { layout = "esp32s3-mem", bus = "flash", xts = true }
   object spi2     "esp32.spi"  { layout = "esp32s3", bus = "spi2", dma = "gdma", dma-peripheral = 0 }
   object spi3     "esp32.spi"  { layout = "esp32s3", bus = "spi3", dma = "gdma", dma-peripheral = 1 }
   object i2c0     "esp32.i2c"  { chip = "esp32s3", bus = "i2c0" }
@@ -242,6 +243,7 @@ machine "esp32s3" {
   map mem 0x600c2000 size 4K        = intmatrix
   map mem 0x600c4000 size 4K        = extmem
   map mem 0x600c5000 size 0x800     = cache.mmu
+  map mem 0x600cc000 size 0x60      = xts
   map mem 0x600ce000 size 4K        = assist
   map mem 0x600fe000 size 8K        = rtcfast
 

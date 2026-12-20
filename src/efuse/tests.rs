@@ -131,3 +131,44 @@ fn block3_uses_the_documented_program_and_read_opcodes_on_both_chips() {
         assert_eq!(e.peek(data), 0x8120, "{chip:?} BLOCK3 user data");
     }
 }
+
+#[test]
+fn minted_s3_xts_configuration_is_write_protected() {
+    let e = mint_with(Chip::Esp32S3, true, false);
+    let before = e.regs.state.lock().fuses.clone();
+    let r = &e.regs;
+    r.write(0x1cc, OP_PROGRAM, !0);
+    r.write(0, !0, !0);
+    r.write(0x1d4, PGM_CMD | (4 << 2), !0);
+    r.write(0, 0, !0);
+    r.write(8, S3_COUNT | S3_PURPOSE, !0);
+    r.write(0x1d4, PGM_CMD, !0);
+    assert!(before == e.regs.state.lock().fuses);
+}
+
+#[test]
+fn mismatched_s3_xts_mint_is_rejected_on_load() {
+    use rsemu_core::state::{Migrations, StateReader};
+    let saved = Efuse::new(
+        &Props::new()
+            .with("chip", "esp32s3")
+            .with("flash-encryption", true)
+            .with("seed", 7u64),
+    )
+    .unwrap();
+    let bytes = crate::testutil::snapshot(&saved, CLASS_NAME, STATE_VERSION);
+    let reader = StateReader::new(&bytes).unwrap();
+    let chunk = reader
+        .load("d", CLASS_NAME, STATE_VERSION, &Migrations::new())
+        .unwrap();
+    for encrypted in [true, false] {
+        let restored = Efuse::new(
+            &Props::new()
+                .with("chip", "esp32s3")
+                .with("flash-encryption", encrypted)
+                .with("seed", 8u64),
+        )
+        .unwrap();
+        assert!(restored.load(&mut chunk.reader()).is_err());
+    }
+}

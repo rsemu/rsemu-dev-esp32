@@ -103,6 +103,7 @@ pub mod systimer;
 pub mod timg;
 pub mod uart;
 pub mod usj;
+pub mod xts;
 
 /// Which part a shared class is laid out for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -502,6 +503,7 @@ pub fn register_classes(registry: &mut rsemu_core::Registry) -> Result<()> {
     timg::register(registry)?;
     uart::register(registry)?;
     usj::register(registry)?;
+    xts::register(registry)?;
     Ok(())
 }
 
@@ -537,6 +539,7 @@ pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     timg::bind(bindings)?;
     uart::bind(bindings)?;
     usj::bind(bindings)?;
+    xts::bind(bindings)?;
     Ok(())
 }
 
@@ -569,6 +572,7 @@ pub fn schemas() -> Vec<ClassSchema> {
         timg::schema(),
         uart::schema(),
         usj::schema(),
+        xts::schema(),
     ];
     all.extend(cache::schemas());
     all

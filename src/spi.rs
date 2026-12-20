@@ -405,6 +405,7 @@ impl Descriptor {
 }
 
 struct Shared {
+    xts: Option<Arc<super::xts::Link>>,
     layout: Layout,
     bus: Arc<SpiBus>,
     state: Mutex<State>,
@@ -536,6 +537,24 @@ impl Shared {
     ) -> Vec<u8> {
         let Some(cs) = cs else {
             return alloc::vec![0; rx_len];
+        };
+        // Both dedicated and user-mode page programs reach this point.
+        // Only SPI1 and flash CS0 have access to the released XTS line.
+        let mut encrypted;
+        let tx = if let Some(link) = &self.xts
+            && cs == ChipSelect(0)
+            // The SPI NOR's 24-bit program opcodes, including wide data.
+            && matches!(tx.first(), Some(0x02 | 0x32 | 0x12 | 0xa2 | 0xd2))
+            && tx.len() >= 4
+        {
+            let address = u32::from_be_bytes([0, tx[1], tx[2], tx[3]]);
+            encrypted = tx.to_vec();
+            if !link.program(address, &mut encrypted[4..]) {
+                return alloc::vec![0; rx_len];
+            }
+            &encrypted[..]
+        } else {
+            tx
         };
         self.bus.select(Some(cs));
         let mut rx = Vec::with_capacity(rx_len);
@@ -944,7 +963,7 @@ impl Spi {
     /// A controller with `layout` on `bus`.
     #[must_use]
     pub fn with_bus(layout: Layout, bus: Arc<SpiBus>) -> Spi {
-        Spi::build(layout, bus, None, None, None)
+        Spi::build(layout, bus, None, None, None, None)
     }
 
     fn build(
@@ -953,8 +972,10 @@ impl Spi {
         space_name: Option<String>,
         psram_clk_pin: Option<u32>,
         gdma: Option<(Arc<GdmaLink>, Peripheral)>,
+        xts: Option<Arc<super::xts::Link>>,
     ) -> Spi {
         let shared = Arc::new(Shared {
+            xts,
             layout,
             bus,
             state: Mutex::with_rank(LockRank::DEVICE, State::reset(layout)),
@@ -992,13 +1013,30 @@ impl Spi {
             .map(|p| p as u32);
         let dma = r.optional_str("dma")?.map(ToString::to_string);
         let peripheral = r.or_range("dma-peripheral", 0u64, 0..=1)? as u8;
+        let xts = if r.or("xts", false)? {
+            if layout != Layout::Esp32S3Mem {
+                return Err(Error::Property(String::from(
+                    "xts is an ESP32-S3 SPI1 connection",
+                )));
+            }
+            Some(super::xts::Link::attach(props)?)
+        } else {
+            None
+        };
         r.finish()?;
         let bus = buses::attach(props, &bus_name)?;
         let gdma = match dma {
             Some(name) => Some((gdma::attach(props, &name)?, Peripheral(peripheral))),
             None => None,
         };
-        Ok(Spi::build(layout, bus, space_name, psram_clk_pin, gdma))
+        Ok(Spi::build(
+            layout,
+            bus,
+            space_name,
+            psram_clk_pin,
+            gdma,
+            xts,
+        ))
     }
 
     /// Give the DMA its address space.
@@ -1036,6 +1074,12 @@ pub static CLASS: DeviceClass = DeviceClass {
             kind: ValueKind::Str,
             required: false,
             summary: "the address space its DMA reads and writes (ESP32 layout)",
+        },
+        PropertySpec {
+            name: "xts",
+            kind: ValueKind::Bool,
+            required: false,
+            summary: "connect S3 SPI1 page programs to the XTS-AES block",
         },
         PropertySpec {
             name: "psram-clk-pin",
@@ -1157,6 +1201,7 @@ pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
         .prop(PropSchema::new("layout", ValueKind::Str).values(Layout::NAMES))
         .prop(PropSchema::new("bus", ValueKind::Str))
         .prop(PropSchema::new("space", ValueKind::Str))
+        .prop(PropSchema::new("xts", ValueKind::Bool))
         .prop(PropSchema::new("psram-clk-pin", ValueKind::Uint).range(0, 39))
         .prop(PropSchema::new("dma", ValueKind::Str))
         .prop(PropSchema::new("dma-peripheral", ValueKind::Uint).range(0, 1))

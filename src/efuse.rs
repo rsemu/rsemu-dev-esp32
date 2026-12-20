@@ -18,15 +18,15 @@
 //! of the stream), the ESP32's package (`D0WDQ6`) and revision 3 bits
 //! (`CHIP_VER_REV1` and `CHIP_VER_REV2`; the third ECO bit is `APB_CTRL_DATE`
 //! bit 31, SYSCON's), and key material for the blocks a secure-boot or
-//! flash-encryption board burns — as data only: `flash-encryption = true`
+//! flash-encryption board burns. `flash-encryption = true`
 //! writes a key, makes `flash_crypt_cnt` odd and read-protects the key (on
 //! the S3: `KEY0` with purpose `XTS_AES_128_KEY`, `SPI_BOOT_CRYPT_CNT` odd);
 //! `secure-boot = true` writes a digest into BLOCK2 and sets `ABS_DONE_1`
 //! (on the S3: `KEY1` with purpose `SECURE_BOOT_DIGEST0`, `SECURE_BOOT_EN`).
-//! Nothing else in this model acts on them: flash reads are not decrypted
-//! and images are not verified. The ESP32's MAC CRC byte is not specified in
-//! the TRM; this model writes CRC-8/MAXIM over the six bytes, a recorded
-//! choice.
+//! The S3 provisions its XTS peripheral from the synthetic KEY0. Classic
+//! ESP32 flash encryption and secure boot verification are not modelled.
+//! The ESP32's MAC CRC byte is not specified in the TRM. This model writes
+//! CRC-8/MAXIM over the six bytes.
 //!
 //! The fuses are kept for the life of the machine object, across every
 //! reset, as on the part.
@@ -40,7 +40,9 @@
 //! `PGM_CMD`. The ESP32 ORs every block's write registers into its fuses
 //! at once, honouring `efuse_wr_disable` bits 7–9 for BLOCK1–3. BLOCK0's
 //! per-field write protection is unmodelled. The S3 ORs `PGM_DATA0..7` into
-//! the block named by `BLK_NUM`. To read, write `0x5AA5` to `EFUSE_CONF`
+//! the block named by `BLK_NUM`, respecting the S3's KEY0, KEY_PURPOSE_0
+//! and SPI_BOOT_CRYPT_CNT write protection. Minting XTS enables all three
+//! protections. To read, write `0x5AA5` to `EFUSE_CONF`
 //! and issue `READ_CMD`. Both commands finish at once, clear their command
 //! bit and set `READ_DONE`/`PGM_DONE` in the interrupt quartet.
 //! The timing and voltage registers are stored.
@@ -71,6 +73,14 @@ use rsemu_core::wire::WireSource;
 pub const CLASS_NAME: &str = "esp32.efuse";
 
 const STATE_VERSION: u32 = 1;
+
+// ESP-IDF v5.5 components/efuse/esp32s3/esp_efuse_table.csv (Apache-2.0).
+const S3_LOCK_COUNT: u32 = 1 << 4;
+const S3_LOCK_PURPOSE: u32 = 1 << 8;
+const S3_LOCK_KEY0: u32 = 1 << 23;
+const S3_XTS_LOCKS: u32 = S3_LOCK_COUNT | S3_LOCK_PURPOSE | S3_LOCK_KEY0;
+const S3_COUNT: u32 = 7 << 18;
+const S3_PURPOSE: u32 = 15 << 24;
 
 /// The register window.
 pub const WINDOW_LEN: u64 = 0x200;
@@ -227,6 +237,7 @@ fn mint(chip: Chip, m: &Mint) -> Vec<Vec<u32>> {
                 // KEY0 (BLOCK4) with purpose 4, XTS_AES_128_KEY; read
                 // protected (RD_DIS bit 0); SPI_BOOT_CRYPT_CNT = 1.
                 blocks[4] = key();
+                blocks[0][0] |= S3_XTS_LOCKS;
                 blocks[0][1] |= 1;
                 blocks[0][2] |= (4 << 24) | (1 << 18);
             }
@@ -314,9 +325,22 @@ impl State {
                 let Some((base, _)) = lay.pgm else {
                     return;
                 };
+                let locks = self.fuses[0][0];
+                if b == 4 && locks & S3_LOCK_KEY0 != 0 {
+                    return;
+                }
                 if let Some(block) = self.fuses.get_mut(b) {
                     for (i, word) in block.iter_mut().enumerate() {
-                        *word |= self.regs[(base / 4) as usize + i];
+                        let mut bits = self.regs[(base / 4) as usize + i];
+                        if b == 0 && i == 2 {
+                            if locks & S3_LOCK_COUNT != 0 {
+                                bits &= !S3_COUNT;
+                            }
+                            if locks & S3_LOCK_PURPOSE != 0 {
+                                bits &= !S3_PURPOSE;
+                            }
+                        }
+                        *word |= bits;
                     }
                 }
             }
@@ -421,9 +445,13 @@ impl Efuse {
     /// A controller over freshly minted fuses.
     #[must_use]
     pub fn minted(chip: Chip, m: &Mint) -> Efuse {
+        Self::from_blocks(chip, mint(chip, m))
+    }
+
+    fn from_blocks(chip: Chip, blocks: Vec<Vec<u32>>) -> Efuse {
         let regs = Arc::new(Regs {
             chip,
-            state: Mutex::with_rank(LockRank::DEVICE, State::new(chip, mint(chip, m))),
+            state: Mutex::with_rank(LockRank::DEVICE, State::new(chip, blocks)),
             irq: OutPin::default(),
         });
         let region: RegionRef = Arc::new(Region::io(
@@ -465,7 +493,7 @@ impl Efuse {
                 [0x24, 0x0a, 0xc4, b[1], b[2], b[3]]
             }
         };
-        Ok(Efuse::minted(
+        let blocks = mint(
             chip,
             &Mint {
                 seed,
@@ -473,7 +501,23 @@ impl Efuse {
                 flash_encryption,
                 secure_boot,
             },
-        ))
+        );
+        if chip == Chip::Esp32S3 && flash_encryption {
+            // Only construction provisions the synthetic key. Espressif
+            // ESP32-S3 espefuse guide, Burn Key: XTS keys have reverse
+            // byte order in the eFuse bank.
+            let mut key = [0u8; 32];
+            for (chunk, word) in key
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(blocks[4].iter().rev())
+            {
+                *chunk = word.to_be_bytes();
+            }
+            super::xts::Link::attach(props)?.provision(&key)?;
+        }
+        Ok(Self::from_blocks(chip, blocks))
     }
 
     /// A register as a debugger reads it.
@@ -517,7 +561,7 @@ pub static CLASS: DeviceClass = DeviceClass {
             name: "flash-encryption",
             kind: ValueKind::Bool,
             required: false,
-            summary: "burn a flash-encryption key and enable it, as data (default false)",
+            summary: "mint a virtual flash encryption key (S3 XTS, classic eFuse data only)",
         },
         PropertySpec {
             name: "secure-boot",
@@ -600,7 +644,23 @@ impl Device for Efuse {
             return Err(Error::State(String::from("esp32.efuse: trailing bytes")));
         }
         let level = s.ints.level();
-        *self.regs.state.lock() = s;
+        {
+            let mut current = self.regs.state.lock();
+            // The S3's schedule belongs to the minted configuration. Never
+            // take a replacement key from a snapshot or keep a stale one.
+            if self.regs.chip == Chip::Esp32S3
+                && (current.fuses[0][2] | s.fuses[0][2]) & S3_COUNT != 0
+                && (current.fuses[4] != s.fuses[4]
+                    || (current.fuses[0][0] ^ s.fuses[0][0]) & S3_XTS_LOCKS != 0
+                    || (current.fuses[0][1] ^ s.fuses[0][1]) & 1 != 0
+                    || (current.fuses[0][2] ^ s.fuses[0][2]) & (S3_COUNT | S3_PURPOSE) != 0)
+            {
+                return Err(Error::State(String::from(
+                    "esp32.efuse: incompatible S3 XTS configuration",
+                )));
+            }
+            *current = s;
+        }
         self.regs.irq.forget();
         self.regs.irq.drive(level);
         Ok(())
