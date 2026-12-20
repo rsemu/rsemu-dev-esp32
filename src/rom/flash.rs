@@ -44,6 +44,9 @@ pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
         ("esp_rom_spiflash_lock", ok),
         ("SPILock", ok),
         ("esp_rom_spiflash_attach", ok),
+        // SelectSpiQIO routes WP and HD to pads. The flash bus already
+        // has its lines connected, independently of the GPIO matrix.
+        ("esp_rom_spiflash_select_qio_pins", ok),
         ("esp_rom_spiflash_config_clk", ok),
         ("esp_rom_spiflash_config_readmode", ok),
         ("SPIMasterReadModeCnfig", ok),

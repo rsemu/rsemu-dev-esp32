@@ -664,3 +664,26 @@ fn main(chip: Chip, drom: u32, spans: [(u32, u32); 3], irom_func: u32) -> Vec<u8
 
     a.finish()
 }
+
+/// Call the given ROM entries with CALLX8, then record the return values
+/// at DRAM + 4 and a completion marker at DRAM + 0.
+pub(crate) fn rom_calls(chip: Chip, entries: &[u32]) -> Vec<u8> {
+    let mut a = Asm::new(chip.iram);
+    let mut values = entries.to_vec();
+    values.push(chip.dram);
+    let pool = Pool::new(&mut a, &values);
+    let pc = a.here();
+    for (i, entry) in entries.iter().enumerate() {
+        pool.ld(&mut a, 8, *entry);
+        a.movi(10, 10);
+        a.movi(11, 0);
+        a.callx(2, 8);
+        pool.ld(&mut a, 4, chip.dram);
+        a.s32i(10, 4, 4 + 4 * i as u32);
+    }
+    a.movi(5, 1);
+    a.s32i(5, 4, 0);
+    let parked = a.mark();
+    a.j(parked);
+    build_image(chip.chip_id, pc, &[(chip.iram, a.finish())])
+}

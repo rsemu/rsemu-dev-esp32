@@ -184,3 +184,12 @@ fn spi1_reads_dio_and_qio_at_the_requested_address() {
         );
     }
 }
+
+#[test]
+fn a_qio_bootloader_can_select_the_flash_pins() {
+    let mut flash = vec![0xff; 0x1000];
+    flash.extend_from_slice(&program::rom_calls(ESP32, &[0x4006_1ddc]));
+    let mut b = board("esp32", &flash, (135, 240));
+    b.run_us(1_000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32.dram), 1);
+}
