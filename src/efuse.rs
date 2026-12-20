@@ -36,13 +36,14 @@
 //! The read registers hold what was latched at the last reset or `READ_CMD`,
 //! with a software-read-protected block reading zero (ESP32
 //! `efuse_rd_disable` bits 0–2 for BLOCK1–3, §5.3.1.2; S3 `RD_DIS` bits 0–6
-//! for BLOCK4–10). A program is `EFUSE_CONF` = `0x5AA5` then `PGM_CMD`: the
-//! ESP32 ORs every block's write registers into its fuses at once, honouring
-//! `efuse_wr_disable` bits 7–9 for BLOCK1–3 (BLOCK0's per-field write
-//! protection is not modelled); the S3 ORs `PGM_DATA0..7` into the block
-//! `BLK_NUM` names. A read is `EFUSE_CONF` = `0x5A5A` then `READ_CMD`. Both
-//! finish at once, clear their command bit and set `READ_DONE`/`PGM_DONE` in
-//! the interrupt quartet. The timing and voltage registers are stored.
+//! for BLOCK4–10). To program, write `0x5A5A` to `EFUSE_CONF` then issue
+//! `PGM_CMD`. The ESP32 ORs every block's write registers into its fuses
+//! at once, honouring `efuse_wr_disable` bits 7–9 for BLOCK1–3. BLOCK0's
+//! per-field write protection is unmodelled. The S3 ORs `PGM_DATA0..7` into
+//! the block named by `BLK_NUM`. To read, write `0x5AA5` to `EFUSE_CONF`
+//! and issue `READ_CMD`. Both commands finish at once, clear their command
+//! bit and set `READ_DONE`/`PGM_DONE` in the interrupt quartet.
+//! The timing and voltage registers are stored.
 
 use ::core::fmt;
 use alloc::boxed::Box;
@@ -71,9 +72,9 @@ const STATE_VERSION: u32 = 1;
 pub const WINDOW_LEN: u64 = 0x200;
 
 /// `EFUSE_CONF`'s read opcode.
-pub const OP_READ: u32 = 0x5a5a;
+pub const OP_READ: u32 = 0x5aa5;
 /// `EFUSE_CONF`'s program opcode.
-pub const OP_PROGRAM: u32 = 0x5aa5;
+pub const OP_PROGRAM: u32 = 0x5a5a;
 
 const READ_CMD: u32 = 1 << 0;
 const PGM_CMD: u32 = 1 << 1;
@@ -379,7 +380,6 @@ impl Block for Regs {
                     s.regs[(o / 4) as usize] = v & !(READ_CMD | PGM_CMD);
                     let op = s.regs[(lay.conf / 4) as usize] & 0xffff;
                     if v & PGM_CMD != 0 && op == OP_PROGRAM {
-                        s.regs[(o / 4) as usize] = v & !(READ_CMD | PGM_CMD);
                         s.program(self.chip);
                         s.ints.raw |= PGM_DONE;
                     }

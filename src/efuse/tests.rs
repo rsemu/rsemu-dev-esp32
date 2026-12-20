@@ -95,3 +95,39 @@ fn the_mac_crc_is_crc8_maxim() {
     // CRC-8/MAXIM's check value over "123456789" is 0xa1.
     assert_eq!(crc8(b"123456789"), 0xa1);
 }
+
+#[test]
+fn block3_uses_the_documented_program_and_read_opcodes_on_both_chips() {
+    // Literal register values keep this independent of OP_READ and
+    // OP_PROGRAM. ESP32 TRM ch. 5 p. 97 and ESP32-S3 TRM v1.8 p. 466.
+    for (chip, staging, conf, cmd, program, data, raw) in [
+        (Chip::Esp32, 0xd8, 0xfc, 0x104, 0x02, 0x78, 0x108),
+        (Chip::Esp32S3, 0x00, 0x1cc, 0x1d4, 0x0e, 0x7c, 0x1d8),
+    ] {
+        let e = mint_with(chip, false, false);
+        let write = |offset, value| e.regs.write(offset, value, !0);
+
+        // A program command with the read opcode must do nothing.
+        write(staging, 0x4001);
+        write(conf, 0x5aa5);
+        write(cmd, program);
+        assert_eq!(e.peek(raw), 0, "{chip:?}");
+
+        write(staging, 0x8120);
+        write(conf, 0x5a5a);
+        write(cmd, program);
+        assert_eq!(e.peek(cmd) & 3, 0);
+        assert_eq!(e.peek(raw), 2, "{chip:?} PGM_DONE");
+        assert_eq!(e.peek(data), 0);
+
+        // Programming leaves the read latch alone, even on a READ_CMD
+        // until software changes the opcode.
+        write(cmd, 1);
+        assert_eq!(e.peek(raw), 2);
+        assert_eq!(e.peek(data), 0);
+        write(conf, 0x5aa5);
+        write(cmd, 1);
+        assert_eq!(e.peek(raw), 3, "{chip:?} READ_DONE");
+        assert_eq!(e.peek(data), 0x8120, "{chip:?} BLOCK3 user data");
+    }
+}
