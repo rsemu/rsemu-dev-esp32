@@ -122,7 +122,8 @@ pub(crate) struct Walker {
     pub next: u32,
     /// The descriptor in use.
     pub cur: Option<Dscr>,
-    /// Bytes stored into (receive) or taken from (transmit) `cur`.
+    /// Bytes stored into (receive) or taken from (transmit) `cur`. Between
+    /// descriptors this still counts the bytes moved by the last one.
     pub done: u32,
     /// The descriptor before `cur`.
     pub prev: u32,
@@ -229,7 +230,10 @@ impl Walker {
             eof_bfr: r.read_u32()?,
             epoch: r.read_u32()?,
         };
-        let limit = w.cur.map_or(0, |d| d.size().max(d.length()));
+        // A completed descriptor leaves its byte count behind until
+        // `ensure` fetches the next one. Only the field width is known
+        // then. Keep the count so a saved walk round-trips byte for byte.
+        let limit = w.cur.map_or(FIELD, |d| d.size().max(d.length()));
         if w.done > limit {
             return Err(Error::State(alloc::format!(
                 "a DMA descriptor walk {} bytes into a {limit}-byte buffer",

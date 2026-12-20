@@ -4,6 +4,12 @@ use rsemu_core::space::{RamStore, Region};
 
 use rsemu_core::sync::LockRank;
 
+fn round_trip(w: &Walker) -> Result<Walker> {
+    let mut bytes = Vec::new();
+    w.save(&mut bytes)?;
+    Walker::load(&mut rsemu_core::state::SliceSource::new(&bytes))
+}
+
 fn bus() -> AddressSpace {
     let space = AddressSpace::new("mem", 32);
     let ram = Arc::new(RamStore::new(0x1000));
@@ -50,6 +56,9 @@ fn a_receive_fills_descriptors_and_closes_the_last_with_eof() {
     assert_eq!(get(&b, 0x1100), 0x0403_0201);
     assert_eq!(get(&b, 0x1104) & 0xffff, 0x0605);
     assert_eq!(w.lock().eof_addr, 0x1010);
+    let restored = round_trip(&w.lock()).unwrap();
+    assert_eq!(restored, *w.lock());
+    let w = Mutex::with_rank(LockRank::DEVICE, restored);
     let (n, c) = receive(&w, &b, MemAttrs::DEFAULT, &RULES, &[7], false);
     assert_eq!((n, c), (0, cause::DSCR_EMPTY));
     // A restart re-reads the last descriptor's DW2.
@@ -96,4 +105,28 @@ fn a_transmit_stops_at_eof_and_writes_back() {
     assert_eq!(get(&b, 0x1010) & OWNER, 0);
     let (d, eof, _) = transmit(&w, &b, MemAttrs::DEFAULT, &RULES, 100);
     assert!(d.is_empty() && !eof, "the list has ended");
+}
+
+#[test]
+fn a_snapshot_at_and_between_descriptor_boundaries_keeps_the_offset() {
+    let b = bus();
+    put(&b, 0x1000, OWNER | SUC_EOF | (2560 << 12) | 2560);
+    put(&b, 0x1004, 0x1100);
+    let w = Mutex::with_rank(LockRank::DEVICE, Walker::default());
+    w.lock().start(0x1000);
+    let (_, eof, _) = transmit(&w, &b, MemAttrs::DEFAULT, &RULES, 128);
+    assert!(!eof);
+    let mut active = round_trip(&w.lock()).unwrap();
+    assert_eq!(active, *w.lock());
+    active.done = 2561;
+    assert!(round_trip(&active).is_err());
+
+    let (bytes, eof, _) = transmit(&w, &b, MemAttrs::DEFAULT, &RULES, 2560);
+    assert_eq!(bytes.len(), 2560 - 128);
+    assert!(eof);
+    assert!(w.lock().parked());
+    let mut idle = round_trip(&w.lock()).unwrap();
+    assert_eq!(idle, *w.lock());
+    idle.done = FIELD + 1;
+    assert!(round_trip(&idle).is_err());
 }
