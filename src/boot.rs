@@ -28,7 +28,8 @@
 //!   gets an MMU entry pointing at the flash page its bytes are in, on both
 //!   CPUs' tables, written through the address space as a bootloader writes
 //!   them (ESP32 TRM v5.9 §4.3.2.2; the S3's table at `0x600c_5000`) — and
-//!   every other segment **copied**. The flash windows are the ESP32's DROM
+//!   every RAM segment **copied**. Reserved segments below 0x1000_0000
+//!   contribute only to the checksum. The flash windows are the ESP32's DROM
 //!   (`0x3f40_0000`) and IROM (`0x400c_2000`..`0x40c0_0000`) and the S3's
 //!   DBUS (`0x3c00_0000`) and IBUS (`0x4200_0000`); the image keeps each such
 //!   segment congruent with its address modulo 64 KiB, which is what makes
@@ -1058,6 +1059,12 @@ impl Inner {
             ));
         }
         for &(load, off, len) in &image.segments {
+            // ESP-IDF esp_image_format.c, should_load: the app's padding
+            // and metadata (addresses 0 and 4) never reach the bus. Parsing
+            // already counted their bytes towards the checksum.
+            if !bootloader && load < 0x1000_0000 {
+                continue;
+            }
             if flash_mapped(self.chip, load) {
                 let flash_off = offset + off as u64;
                 let lag = u64::from(load & 0xffff);
@@ -1091,6 +1098,15 @@ impl Inner {
                     })?;
                 }
                 report.copied += 1;
+            }
+        }
+        if !bootloader && self.chip == Chip::Esp32 {
+            // ESP-IDF rtc_clk_init leaves the crystal rate in MHz and APB
+            // rate in units of 4096 Hz in RTC_CNTL STORE4/5. Each halfword
+            // is duplicated so that the app can check the retained value.
+            // Small standalone boot harnesses may omit the RTC block.
+            for (addr, rate) in [(0x3ff4_80b0, 40u64), (0x3ff4_80b4, 80_000_000 >> 12)] {
+                let _ = space.write(addr, Width::U32, rate | (rate << 16), attrs);
             }
         }
         self.trampoline

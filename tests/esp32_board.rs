@@ -103,3 +103,46 @@ fn a_snapshot_mid_run_resumes_to_the_same_state() {
     assert_eq!(out_c, out_a);
     assert_eq!(c.frame_hash(), a.frame_hash());
 }
+
+#[test]
+fn direct_boot_checksums_reserved_segments_without_mapping_them() {
+    use rsemu_dev_esp32::boot::{Image, build_image};
+    let mut padding = vec![0x55; 0x1cfc];
+    padding[0] = 0xff;
+    let image = build_image(
+        0,
+        ESP32.iram,
+        &[
+            (0, padding),
+            (4, vec![0x22; 16]),
+            (ESP32.iram, vec![0x06, 0xff, 0xff, 0]), // j .
+            (ESP32.dram, 0x1234_5678u32.to_le_bytes().to_vec()),
+        ],
+    );
+    assert!(Image::parse(&image).unwrap().checksum_ok);
+    let mut damaged = image.clone();
+    damaged[32] ^= 1;
+    assert!(!Image::parse(&damaged).unwrap().checksum_ok);
+    let mut b = board("esp32", &flash_with(&image), (135, 240));
+    b.run_us(1_000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32.dram), 0x1234_5678);
+}
+
+#[test]
+fn only_a_direct_app_gets_the_clock_handoff() {
+    let mut app = jade();
+    app.run_us(1_000, &mut Vec::new());
+    assert_eq!(app.peek(0x3ff4_80b0), 0x0028_0028);
+    assert_eq!(app.peek(0x3ff4_80b4), 0x4c4b_4c4b);
+    let mut flash = vec![0xff; 0x1000];
+    flash.extend_from_slice(&rsemu_dev_esp32::boot::build_image(
+        0,
+        ESP32.iram,
+        &[(ESP32.iram, vec![0x06, 0xff, 0xff, 0])],
+    ));
+    let mut loader = board("esp32", &flash, (135, 240));
+    loader.run_us(1_000, &mut Vec::new());
+    assert_eq!(loader.peek(ESP32.iram), 0x00ff_ff06);
+    assert_eq!(loader.peek(0x3ff4_80b0), 0);
+    assert_eq!(loader.peek(0x3ff4_80b4), 0);
+}
