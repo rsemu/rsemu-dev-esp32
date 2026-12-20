@@ -1,11 +1,11 @@
 //! The system helpers: console and UART output, timing, the CPU clock
 //! bookkeeping, resets, interrupt routing and masking, the GPIO matrix, the
-//! eFuse readers, the analog blocks' internal I2C, and the S3's watchdog HAL.
+//! eFuse helpers, the analog blocks' internal I2C, and the S3's watchdog HAL.
 //!
 //! Prototypes are ESP-IDF's ROM headers (`rom/ets_sys.h`, `rom/uart.h`,
 //! `rom/rtc.h`, `rom/gpio.h`, `rom/efuse.h`, `esp_rom_regi2c.h`); the
 //! registers they drive are the TRMs' (ESP32 TRM v5.9 chapters 4, 5, 7, 8,
-//! 14, 21; S3 TRM v1.8 chapters 6, 9, 26) at the offsets of ESP-IDF's
+//! 14, 21; S3 TRM v1.8 chapters 5, 6, 9, 26) at the offsets of ESP-IDF's
 //! `soc/*_reg.h`. The S3's `wdt_hal_*` live in its ROM; what each does is
 //! ESP-IDF's `hal/wdt_hal_iram.c` (Apache-2.0), written here against the
 //! timer group's and RTC_CNTL's watchdog registers.
@@ -85,6 +85,11 @@ pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
         ),
         ("ets_efuse_read_op", ret_zero),
         ("ets_efuse_read", ret_zero),
+        (
+            "ets_efuse_clear_program_registers",
+            efuse_clear_program_registers,
+        ),
+        ("ets_efuse_rs_calculate", efuse_rs_calculate),
         ("rom_i2c_writeReg", i2c_write),
         ("rom_i2c_readReg", i2c_read),
         ("rom_i2c_writeReg_Mask", i2c_write_mask),
@@ -562,6 +567,61 @@ fn input_get_high(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     let v = c.read(gpio(rom.chip()) + 0x40, 4).unwrap_or(0);
     c.ret(v);
     Outcome::Done
+}
+
+/// ESP32-S3 TRM v1.8 pp. 419, 423. Clear PGM_DATA0..7 and
+/// PGM_CHECK_VALUE0..2 through the controller, leaving the read latch intact.
+fn efuse_clear_program_registers(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
+    c.write_bytes(0x6000_7000, &[0; 44]);
+    c.ret(0);
+    Outcome::Done
+}
+
+fn efuse_rs_calculate(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
+    let data = c.arg(0);
+    let result = c.arg(1);
+    let mut block = [0; 32];
+    if c.read_bytes(data, &mut block) {
+        c.write_bytes(result, &efuse_parity(&block));
+    }
+    c.ret(0);
+    Outcome::Done
+}
+
+/// The S3 eFuse RS(44,32) encoder, ESP32-S3 TRM v1.8 pp. 417–418,
+/// Figures 5.3-1 and 5.3-2. Feed bytes in address order. After 32 clocks
+/// the output shifts out DFF1 first and DFF12 last.
+fn efuse_parity(block: &[u8; 32]) -> [u8; 12] {
+    // Multipliers in DFF1..12 order, expressed as field elements. These
+    // are the coefficients below the leading term of the degree-12
+    // generator with roots alpha^0..alpha^11, alpha = 2. The ESP32-S2
+    // TRM p. 132 shows the same RS circuit and labels the middle taps.
+    const TAPS: [u8; 12] = [
+        0x44, 0x77, 0x43, 0x76, 0xdc, 0x1f, 0x07, 0x54, 0x5c, 0x7f, 0xd5, 0x61,
+    ];
+    fn multiply(mut a: u8, mut b: u8) -> u8 {
+        let mut value = 0;
+        while b != 0 {
+            if b & 1 != 0 {
+                value ^= a;
+            }
+            // Reduce modulo x^8 + x^4 + x^3 + x^2 + 1.
+            a = (a << 1) ^ if a & 0x80 != 0 { 0x1d } else { 0 };
+            b >>= 1;
+        }
+        value
+    }
+
+    let mut parity = [0; 12];
+    for &input in block {
+        let feedback = input ^ parity[0];
+        parity.copy_within(1.., 0);
+        parity[11] = 0;
+        for (byte, tap) in parity.iter_mut().zip(TAPS) {
+            *byte ^= multiply(feedback, tap);
+        }
+    }
+    parity
 }
 
 /// `ets_efuse_get_spiconfig()`: the flash pins burned in the eFuses, or 0

@@ -687,3 +687,62 @@ pub(crate) fn rom_calls(chip: Chip, entries: &[u32]) -> Vec<u8> {
     a.j(parked);
     build_image(chip.chip_id, pc, &[(chip.iram, a.finish())])
 }
+
+/// Exercise the S3's two eFuse ROM helpers and program synthetic BLOCK3
+/// user data through the controller. DRAM holds the data followed by its
+/// parity, a guard word and a completion marker.
+pub(crate) fn efuse_user_data() -> Vec<u8> {
+    const CALCULATE: u32 = 0x4000_1ef0;
+    const CLEAR: u32 = 0x4000_1ea8;
+    const EFUSE: u32 = 0x6000_7000;
+    let chip = ESP32S3;
+    let mut a = Asm::new(chip.iram);
+    let pool = Pool::new(
+        &mut a,
+        &[
+            chip.dram,
+            chip.dram + 32,
+            CALCULATE,
+            CLEAR,
+            EFUSE,
+            0x5a5a,
+            0x5aa5,
+        ],
+    );
+    let pc = a.here();
+    pool.ld(&mut a, 10, chip.dram);
+    pool.ld(&mut a, 11, chip.dram + 32);
+    pool.ld(&mut a, 8, CALCULATE);
+    a.callx(2, 8);
+
+    pool.ld(&mut a, 4, EFUSE);
+    pool.ld(&mut a, 5, chip.dram);
+    for off in (0..44).step_by(4) {
+        a.l32i(6, 5, off);
+        a.s32i(6, 4, off);
+    }
+    pool.ld(&mut a, 6, 0x5a5a);
+    a.s32i(6, 4, 0x1cc);
+    a.movi(6, (3 << 2) | 2); // BLK_NUM=3, PGM_CMD
+    a.s32i(6, 4, 0x1d4);
+    pool.ld(&mut a, 6, 0x5aa5);
+    a.s32i(6, 4, 0x1cc);
+    a.movi(6, 1); // READ_CMD
+    a.s32i(6, 4, 0x1d4);
+
+    pool.ld(&mut a, 8, CLEAR);
+    a.callx(2, 8);
+    pool.ld(&mut a, 5, chip.dram);
+    a.movi(6, 1);
+    a.s32i(6, 5, 48);
+    let parked = a.mark();
+    a.j(parked);
+
+    let mut data: Vec<u8> = (0..32).collect();
+    data.extend_from_slice(&[0xa5; 16]);
+    build_image(
+        chip.chip_id,
+        pc,
+        &[(chip.dram, data), (chip.iram, a.finish())],
+    )
+}

@@ -186,3 +186,33 @@ fn iomux_s3_pulls_use_the_linear_pad_map_in_both_gpio_banks() {
         assert_eq!(b.peek(input) & (1 << (pin % 32)), 0);
     }
 }
+
+#[test]
+fn the_efuse_rom_helpers_encode_block3_and_clear_only_the_staging_words() {
+    let mut b = board(
+        "esp32s3",
+        &flash_with(&program::efuse_user_data()),
+        (170, 320),
+    );
+    let mut out = Vec::new();
+    b.run_us(1000, &mut out);
+    let dram = ESP32S3.dram;
+    assert_eq!(b.peek(dram + 48), 1, "{}", String::from_utf8_lossy(&out));
+    // Independent polynomial division of bytes 00..1f followed by
+    // twelve zeroes by the degree-12 generator, in increasing byte order.
+    assert_eq!(b.peek(dram + 32), 0x0d47_4ca0);
+    assert_eq!(b.peek(dram + 36), 0x03b2_fc3f);
+    assert_eq!(b.peek(dram + 40), 0x13f4_e9da);
+    assert_eq!(b.peek(dram + 44), 0xa5a5_a5a5);
+    for off in (0..32).step_by(4) {
+        let i = off as u8;
+        let expected = u32::from_le_bytes([i, i + 1, i + 2, i + 3]);
+        assert_eq!(b.peek(dram + off), expected);
+        assert_eq!(b.peek(0x6000_707c + off), expected, "BLOCK3 + {off:#x}");
+    }
+    for off in (0..44).step_by(4) {
+        assert_eq!(b.peek(0x6000_7000 + off), 0, "staging + {off:#x}");
+    }
+    assert_eq!(b.peek(0x6000_71cc), 0x5aa5);
+    assert_eq!(b.peek(0x6000_71d8) & 3, 3, "READ_DONE and PGM_DONE");
+}

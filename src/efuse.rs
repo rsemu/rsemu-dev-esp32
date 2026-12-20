@@ -44,6 +44,10 @@
 //! and issue `READ_CMD`. Both commands finish at once, clear their command
 //! bit and set `READ_DONE`/`PGM_DONE` in the interrupt quartet.
 //! The timing and voltage registers are stored.
+//!
+//! The S3 ROM helper computes all 12 RS check bytes. The controller
+//! models intact blocks and stores their data directly. It does not
+//! simulate faulty cells or report parity errors.
 
 use ::core::fmt;
 use alloc::boxed::Box;
