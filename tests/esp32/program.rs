@@ -838,3 +838,65 @@ pub(crate) fn s3_rom_encrypted_write() -> Vec<u8> {
         &[(chip.iram, a.finish()), (data, (1..=64).collect())],
     )
 }
+
+/// Early guest restart, before APP is running. STORE0 records how many
+/// times the reset trampoline actually entered the image. DRAM must be
+/// reloaded even when the CPU restarts without a machine reset.
+pub(crate) fn early_reset_image(system: bool) -> Vec<u8> {
+    const RTC: u32 = 0x3ff4_8000;
+    const APP_ENTRY: u32 = 0x3ff0_0038;
+    const SOFTWARE_RESET: u32 = 0x4000_824c;
+    const SOFTWARE_RESET_CPU: u32 = 0x4000_8264;
+    const STALL: u32 = 0x21 << 20;
+    let mut a = Asm::new(ESP32.iram);
+    let pool = Pool::new(
+        &mut a,
+        &[
+            ESP32.dram,
+            RTC,
+            APP_ENTRY,
+            STALL,
+            SOFTWARE_RESET,
+            SOFTWARE_RESET_CPU,
+        ],
+    );
+    let pro = a.here();
+    pool.ld(&mut a, 2, RTC);
+    a.l32i(3, 2, 0x4c);
+    a.addi(4, 3, 1);
+    a.s32i(4, 2, 0x4c);
+    let wait = a.label();
+    a.bnez(3, wait);
+    pool.ld(&mut a, 4, ESP32.dram);
+    a.s32i(3, 4, 0);
+    if system {
+        pool.ld(&mut a, 8, SOFTWARE_RESET);
+    } else {
+        // Stall APP, clear its entry, then reset APP and PRO through
+        // the ROM. The guest has never enabled the APP clock.
+        pool.ld(&mut a, 4, STALL);
+        a.s32i(4, 2, 0xac);
+        a.l32i(4, 2, 0);
+        a.addi(4, 4, 2);
+        a.s32i(4, 2, 0);
+        pool.ld(&mut a, 4, APP_ENTRY);
+        a.s32i(3, 4, 0);
+        pool.ld(&mut a, 8, SOFTWARE_RESET_CPU);
+        a.movi(10, 1);
+        a.callx(2, 8);
+        pool.ld(&mut a, 8, SOFTWARE_RESET_CPU);
+        a.movi(10, 0);
+    }
+    a.callx(2, 8);
+    a.bind(wait);
+    a.j(wait);
+    a.align(4, 0);
+    build_image(
+        ESP32.chip_id,
+        pro,
+        &[
+            (ESP32.iram, a.finish()),
+            (ESP32.dram, 0x1234_5678u32.to_le_bytes().to_vec()),
+        ],
+    )
+}

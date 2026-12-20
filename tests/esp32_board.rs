@@ -449,3 +449,24 @@ fn spi1_can_leave_qpi_on_both_psram_clock_routes() {
     send(0xf500, 16, QIO);
     assert_eq!(read_id(), id);
 }
+
+#[test]
+fn early_restart_reenters_the_loader_before_app_cpu_release() {
+    for system in [false, true] {
+        let image = program::early_reset_image(system);
+        for offset in [0x1000, APP_OFFSET] {
+            let mut flash = vec![0xff; offset as usize];
+            flash.extend_from_slice(&image);
+            let mut b = board("esp32", &flash, (135, 240));
+            b.run_us(2000, &mut Vec::new());
+            assert_eq!(
+                b.peek(0x3ff4_804c),
+                2,
+                "system {system}, offset {offset:#x}"
+            );
+            assert_eq!(b.peek(ESP32.dram), 0x1234_5678);
+            let reason = if system { 3 } else { 12 };
+            assert_eq!(b.peek(0x3ff4_8034) & 0xfff, reason | reason << 6);
+        }
+    }
+}
