@@ -113,6 +113,52 @@ fn a_snapshot_mid_run_resumes_to_the_same_state() {
 }
 
 #[test]
+fn the_rtc_adc_calibration_poll_completes_on_both_units() {
+    use rsemu_cpu_xtensa::asm::Asm;
+    use rsemu_dev_esp32::boot::build_image;
+
+    // ESP32-S3 TRM v1.8, registers 39.11 and 39.15. Software selects
+    // channel 0, starts a conversion, waits for DONE and clears START.
+    let idle = (1 << 31) | (1 << 19) | (1 << 18);
+    let mut a = Asm::new(ESP32S3.iram);
+    let sens = a.mark();
+    a.word(0x6000_8800);
+    let dst = a.mark();
+    a.word(ESP32S3.dram);
+    let config = a.mark();
+    a.word(idle);
+    let start = a.mark();
+    a.word(idle | (1 << 17));
+    let pc = a.here();
+    a.entry(1, 32);
+    a.l32r(2, sens);
+    a.l32r(3, dst);
+    a.l32r(4, config);
+    a.l32r(5, start);
+    for (ctrl, slot) in [(0x0c, 0), (0x30, 8)] {
+        a.s32i(4, 2, ctrl);
+        a.s32i(5, 2, ctrl);
+        let wait = a.mark();
+        a.l32i(6, 2, ctrl);
+        a.bbci(6, 16, wait);
+        a.s32i(6, 3, slot);
+        a.s32i(4, 2, ctrl);
+        a.l32i(6, 2, ctrl);
+        a.s32i(6, 3, slot + 4);
+    }
+    let spin = a.mark();
+    a.j(spin);
+    let image = build_image(0, pc, &[(ESP32S3.iram, a.finish())]);
+    let mut b = board("esp32s3", &flash_with(&image), (170, 320));
+    b.run_us(1_000, &mut Vec::new());
+    for slot in [0, 8] {
+        let addr = ESP32S3.dram + slot;
+        assert_eq!(b.peek(addr), idle | (1 << 17) | (1 << 16));
+        assert_eq!(b.peek(addr + 4), idle);
+    }
+}
+
+#[test]
 fn the_rom_reads_the_uart_and_usb_boot_print_configuration() {
     let image = program::rom_calls(ESP32S3, &[0x4000_1f98, 0x4000_1f80, 0x4000_1f8c]);
     let mut b = board("esp32s3", &flash_with(&image), (170, 320));

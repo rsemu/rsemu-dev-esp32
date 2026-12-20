@@ -39,7 +39,7 @@
 # through SPI1 sees a QSPI part's answers.
 #
 # Placeholders, plain `ram` labelled at their map lines: IO_MUX, RTC IO,
-# SENS, the permission controller, the HMAC and Digital Signature blocks,
+# APB_SARADC, the permission controller, the HMAC and Digital Signature blocks,
 # the USB PHY wrapper and the radio (not here); and on the board, the power
 # management MCU's I2C registers (below). An access anywhere else is a bus
 # fault; `-p unassigned=read-as-zeros` lets bring-up run through the holes.
@@ -125,6 +125,8 @@ machine "esp32s3" {
   object i2c0     "esp32.i2c"  { chip = "esp32s3", bus = "i2c0" }
   object i2c1     "esp32.i2c"  { chip = "esp32s3", bus = "i2c1" }
   object ledc     "esp32.ledc" { chip = "esp32s3" }
+  # Both RTC ADCs sample zero unless the board supplies adc1-raw or adc2-raw.
+  object sens     "esp32s3.sens" { }
   object gdma     "esp32s3.gdma" { space = mem }
   object lcdcam   "esp32s3.lcd-cam" { clock = pclk, sensor = "dvp0" }
   object sha      "esp32.sha"  { chip = "esp32s3" }
@@ -166,7 +168,6 @@ machine "esp32s3" {
   # -- placeholders: storage, not models (see the header) ---------------------
   object iomux     "ram" { size = 4K }    # 0x60009000: IO_MUX pad configuration
   object rtcio     "ram" { size = 1K }    # 0x60008400: RTC IO
-  object sens      "ram" { size = 1K }    # 0x60008800: SENS
   object sensitive "ram" { size = 4K }    # 0x600c1000: the permission controller
   object hmac      "ram" { size = 4K }    # 0x6003e000: HMAC (not here)
   object ds        "ram" { size = 4K }    # 0x6003d000: Digital Signature (not here)

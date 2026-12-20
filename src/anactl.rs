@@ -4,7 +4,8 @@
 //! `0x48`), as ESP-IDF's `soc/regi2c_defs.h` places them.
 //!
 //! The analog blocks themselves — the BBPLL, the APLL, the SAR ADC — are not
-//! modelled: their internal registers are what the ROM's `rom_i2c_writeReg`
+//! modelled here. The S3's RTC ADC controls live in [`super::sens`]. The
+//! internal registers are what the ROM's `rom_i2c_writeReg`
 //! family keeps (`super::rom`), and the clocks run at the rates the machine
 //! file gives whatever is written. So everything here is stored, with one
 //! exception: `I2C_MST_ANA_CONF0`'s `BBPLL_CAL_DONE` (bit 24) reads set. ESP-IDF

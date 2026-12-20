@@ -170,6 +170,7 @@ vector. This path is untested here, for want of a dump this project may use.
 | UART0–2 | `esp32.uart` | same | 128-byte FIFOs on character ports |
 | timer groups | `esp32.timg` | same | two timers (the ESP32's LAC timer too, which `esp_timer` counts with), MWDT, slow-clock calibration |
 | system timer | — | `esp32s3.systimer` | two units, three comparators |
+| SENS | storage | `esp32s3.sens` | RTC single conversions on ADC1 and ADC2 at `0x60008800` |
 | GPIO | `esp32.gpio` | same | pins as wires, simple-output routing, pin interrupts. Disabled and peripheral-routed outputs release the wire. Use `{ pull = "up" }` on keypad nets so released columns idle high. |
 | I2C | `esp32.i2c` | same | master command list |
 | LEDC | `esp32.ledc` | same | registers, a per-channel level for a backlight |
@@ -267,8 +268,15 @@ of Jade's source is read.
   DMA, which TinyUSB uses, is modelled).
 - BLE and Wi-Fi: register placeholders; no radio and no host-facing BLE
   controller model.
-- IO_MUX, RTC IO, SENS, the permission controller, the PID controller,
-  ASSIST_DEBUG, the SAR ADC, the USB PHY wrapper: storage only. GPIO matrix
+- The S3's RTC ADCs complete immediately. With `START_FORCE` set, raising
+  `START` latches a sample and sets `DONE`. Clearing `START` clears `DONE`
+  (ESP32-S3 TRM v1.8, registers 39.11 and 39.15). Channels default to zero.
+  A board may supply lists of up to ten 12-bit codes. For example,
+  `replace object sens "esp32s3.sens" { adc1-raw = [0, 2048] }` gives
+  ADC1 channel 1 a midscale reading when software selects that pad.
+  Attenuation, conversion timing and analog calibration are unmodelled.
+- IO_MUX, RTC IO, the rest of SENS, the permission controller, the PID controller,
+  ASSIST_DEBUG, APB_SARADC, the USB PHY wrapper: storage only. GPIO matrix
   routing of peripheral signals to pins.
 - The ESP32's edge-type timer interrupt sources are not driven.
 - Light and deep sleep, the ULP coprocessors, touch, SDIO, Ethernet, RMT,

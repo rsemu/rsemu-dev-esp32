@@ -29,6 +29,7 @@
 //! | [`rng`] | `esp32.rng` | the random number register, a seeded stream |
 //! | [`rsa`] | `esp32.rsa` | the RSA accelerator: Montgomery modular exponentiation and multiplication, big-number multiplication |
 //! | [`rtc`] | `esp32.rtc-cntl` | RTC_CNTL: reset reasons, software resets and stalls, the RTC watchdog and timer, retention registers, a minimal sleep |
+//! | [`sens`] | `esp32s3.sens` | SENS and the RTC single-conversion controllers for SAR ADC1 and ADC2 |
 //! | [`sha`] | `esp32.sha` | the SHA accelerator: SHA-1, SHA-2 and (S3) SHA-512/t, one block per start, the chaining state hidden (ESP32) or in registers (S3) |
 //! | [`spi`] | `esp32.spi` | the SPI controllers as masters: user transactions, the flash commands, the ESP32's SPI DMA |
 //! | [`syscon`] | `esp32.syscon` | SYSCON/APB_CTRL: stored clock configuration, the ESP32's ECO revision bit |
@@ -93,6 +94,7 @@ pub mod rng;
 pub(crate) mod rom;
 pub mod rsa;
 pub mod rtc;
+pub mod sens;
 pub mod sha;
 pub mod spi;
 pub mod syscon;
@@ -491,6 +493,7 @@ pub fn register_classes(registry: &mut rsemu_core::Registry) -> Result<()> {
     rng::register(registry)?;
     rsa::register(registry)?;
     rtc::register(registry)?;
+    sens::register(registry)?;
     sha::register(registry)?;
     spi::register(registry)?;
     syscon::register(registry)?;
@@ -525,6 +528,7 @@ pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     rng::bind(bindings)?;
     rsa::bind(bindings)?;
     rtc::bind(bindings)?;
+    sens::bind(bindings)?;
     sha::bind(bindings)?;
     spi::bind(bindings)?;
     syscon::bind(bindings)?;
@@ -556,6 +560,7 @@ pub fn schemas() -> Vec<ClassSchema> {
         rng::schema(),
         rsa::schema(),
         rtc::schema(),
+        sens::schema(),
         sha::schema(),
         spi::schema(),
         syscon::schema(),
