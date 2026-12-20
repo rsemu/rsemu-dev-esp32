@@ -289,6 +289,12 @@ fn a_board_captures_a_sensor_frame_into_ram() {
     assert_eq!(rd(i2s + INT_ST), IN_SUC_EOF);
     assert_eq!(rd(i2s + IN_EOF_DES_ADDR), RAM + 16);
 
+    // EOF left a partial byte count but no active descriptor (#281).
+    let saved = machine.save().unwrap();
+    let hash = machine.state_hash().unwrap();
+    machine.load(&saved).unwrap();
+    assert_eq!(machine.state_hash().unwrap(), hash);
+
     machine.run_for(GlobalTime::from_nanos(8_000_000)).unwrap();
     assert_ne!(rd(i2s + INT_ST) & IN_DSCR_EMPTY, 0);
 }
