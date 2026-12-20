@@ -10,6 +10,11 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.10](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.9...v0.2.10) - 2026-12-20
+
+### Fixed
+
+- *(esp32)* clock quad PSRAM writes across software restarts
 ## [0.2.9](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.8...v0.2.9) - 2026-12-20
 
 ### Added
