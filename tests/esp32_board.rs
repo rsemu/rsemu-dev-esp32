@@ -470,3 +470,49 @@ fn early_restart_reenters_the_loader_before_app_cpu_release() {
         }
     }
 }
+
+/// Run in release mode with --ignored --exact --nocapture. A fixed amount
+/// of guest time and a DRAM sentinel keep the two sides comparable.
+#[test]
+#[ignore = "wall-clock benchmark"]
+fn benchmark_software_restart() {
+    use rsemu_core::space::MemAttrs;
+    use rsemu_core::value::Width;
+    use std::time::Instant;
+
+    let (image, _) = program::restart_image();
+    for size in ["4M", "16M"] {
+        let mut b = harness::board_with_params(
+            "esp32",
+            &flash_with(&image),
+            (135, 240),
+            &[("flash-size", size)],
+        );
+        let interval = rsemu_core::clock::GlobalTime::from_nanos(50_000);
+        b.machine.step_until(interval).unwrap();
+        let options = b.peek(0x3ff4_8000);
+        let mut samples = [0; 7];
+        for elapsed in &mut samples {
+            let start = Instant::now();
+            for _ in 0..64 {
+                let mem = b.machine.space("mem").unwrap();
+                mem.write(ESP32.dram.into(), Width::U32, 3, MemAttrs::DEFAULT)
+                    .unwrap();
+                mem.write(
+                    0x3ff4_8000,
+                    Width::U32,
+                    (options | 1 << 5).into(),
+                    MemAttrs::DEFAULT,
+                )
+                .unwrap();
+                b.machine
+                    .step_until(b.machine.now().saturating_add(interval))
+                    .unwrap();
+                assert_eq!(b.peek(ESP32.dram), 1);
+            }
+            *elapsed = start.elapsed().as_nanos() / 64;
+        }
+        samples.sort_unstable();
+        println!("{size} median {} ns/restart ({samples:?})", samples[3]);
+    }
+}

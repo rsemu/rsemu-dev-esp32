@@ -68,3 +68,45 @@ fn flash_segments_map_to_their_pages_on_both_cpu_tables() {
     assert!(flash_mapped(Chip::Esp32S3, 0x3c00_0020));
     assert!(!flash_mapped(Chip::Esp32, 0x4008_0000));
 }
+
+#[test]
+fn probing_a_flash_slot_reads_only_the_units_needed_by_the_image() {
+    let data = build_image(
+        0,
+        0x4008_0000,
+        &[
+            (0x4008_0000, alloc::vec![1; 93]),
+            (0x3ffb_0000, alloc::vec![2; 4200]),
+        ],
+    );
+    let mut source = FlashImage {
+        bytes: Vec::new(),
+        limit: 16 << 20,
+        read: |at: usize, out: &mut [u8]| {
+            let n = out.len().min(data.len() - at);
+            out[..n].copy_from_slice(&data[at..at + n]);
+            Ok(())
+        },
+    };
+    assert_eq!(
+        Image::decode(&mut source).unwrap(),
+        Image::parse(&data).unwrap()
+    );
+    assert_eq!(source.bytes.len(), data.len().next_multiple_of(128));
+
+    // No slot, a truncated segment, and a segment that would wrap on wasm32.
+    let mut blank = FlashImage {
+        bytes: Vec::new(),
+        limit: 16 << 20,
+        read: |_: usize, out: &mut [u8]| {
+            out.fill(0xff);
+            Ok(())
+        },
+    };
+    assert!(Image::decode(&mut blank).is_err());
+    assert_eq!(blank.bytes.len(), 128);
+    assert!(Image::parse(&data[..127]).is_err());
+    let mut malformed = data;
+    malformed[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(Image::parse(&malformed).is_err());
+}

@@ -568,6 +568,42 @@ pub struct Image {
     pub checksum_ok: bool,
 }
 
+// Parsing only needs a prefix of the flash. Grow it on demand so that a
+// restart never copies the unused tail of a slot, or decrypts it.
+trait ImageSource {
+    /// Return the requested prefix or the whole input when shorter.
+    fn prefix(&mut self, end: usize) -> ::core::result::Result<&[u8], String>;
+}
+
+impl ImageSource for &[u8] {
+    fn prefix(&mut self, end: usize) -> ::core::result::Result<&[u8], String> {
+        Ok(&self[..end.min(self.len())])
+    }
+}
+
+struct FlashImage<F> {
+    bytes: Vec<u8>,
+    limit: usize,
+    read: F,
+}
+
+impl<F> ImageSource for FlashImage<F>
+where
+    F: FnMut(usize, &mut [u8]) -> ::core::result::Result<(), String>,
+{
+    fn prefix(&mut self, end: usize) -> ::core::result::Result<&[u8], String> {
+        let start = self.bytes.len();
+        if start < end && start < self.limit {
+            // Fetch whole S3 data units. This also covers the smaller
+            // classic lines, and avoids re-reading a header for each field.
+            let stop = end.min(self.limit).next_multiple_of(128).min(self.limit);
+            self.bytes.resize(stop, 0);
+            (self.read)(start, &mut self.bytes[start..])?;
+        }
+        Ok(&self.bytes[..end.min(self.bytes.len())])
+    }
+}
+
 impl Image {
     /// Parse `bytes`, an image starting at its header.
     ///
@@ -575,7 +611,12 @@ impl Image {
     ///
     /// A missing magic byte, too many segments, or a segment that runs off
     /// the end.
-    pub fn parse(bytes: &[u8]) -> ::core::result::Result<Image, String> {
+    pub fn parse(mut bytes: &[u8]) -> ::core::result::Result<Image, String> {
+        Self::decode(&mut bytes)
+    }
+
+    fn decode(source: &mut impl ImageSource) -> ::core::result::Result<Image, String> {
+        let bytes = source.prefix(24)?;
         if bytes.len() < 24 || bytes[0] != MAGIC {
             return Err(String::from("no app image: the first byte is not 0xE9"));
         }
@@ -591,21 +632,22 @@ impl Image {
         let mut segments = Vec::with_capacity(count);
         let mut sum = 0xefu8;
         for n in 0..count {
-            let head = bytes
+            let head = source
+                .prefix(at + 8)?
                 .get(at..at + 8)
                 .ok_or_else(|| format!("segment {n}'s header runs off the image"))?;
             let load = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
             let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
-            let data = bytes.get(at + 8..at + 8 + len).ok_or_else(|| {
-                format!("segment {n} ({len} bytes at {load:#x}) runs off the image")
-            })?;
+            let truncated = || format!("segment {n} ({len} bytes at {load:#x}) runs off the image");
+            let end = (at + 8).checked_add(len).ok_or_else(truncated)?;
+            let data = source.prefix(end)?.get(at + 8..end).ok_or_else(truncated)?;
             sum = data.iter().fold(sum, |s, b| s ^ b);
             segments.push((load, at + 8, len));
-            at += 8 + len;
+            at = end;
         }
         // The checksum is the last byte of the padding to 16.
         let padded = (at + 1).next_multiple_of(16);
-        let checksum_ok = bytes.get(padded - 1) == Some(&sum);
+        let checksum_ok = source.prefix(padded)?.get(padded - 1) == Some(&sum);
         Ok(Image {
             entry,
             chip_id,
@@ -955,26 +997,21 @@ impl Inner {
         offset: u64,
     ) -> ::core::result::Result<(Vec<u8>, Image), String> {
         let len = flash.len().saturating_sub(offset).min(16 << 20) as usize;
-        let mut bytes = alloc::vec![0u8; len];
-        if self.xts.active() {
-            // Never retry an encrypted boot as a raw image. Check the
-            // encrypted header before decrypting the rest of an empty slot.
-            let head = len.min(128);
-            self.xts
-                .read(flash, false, offset, &mut bytes[..head])
-                .map_err(|e| format!("cannot read the flash header: {e}"))?;
-            if bytes.first() == Some(&MAGIC) {
-                self.xts
-                    .read(flash, false, offset + head as u64, &mut bytes[head..])
-                    .map_err(|e| format!("cannot read the flash: {e}"))?;
-            }
-        } else {
-            flash
-                .read_at(offset, &mut bytes)
-                .map_err(|e| format!("cannot read the flash: {e}"))?;
-        }
-        let image = Image::parse(&bytes)?;
-        Ok((bytes, image))
+        let mut source = FlashImage {
+            bytes: Vec::new(),
+            limit: len,
+            read: |start: usize, dst: &mut [u8]| {
+                let at = offset + start as u64;
+                if self.xts.active() {
+                    self.xts.read(flash, false, at, dst)
+                } else {
+                    flash.read_at(at, dst)
+                }
+                .map_err(|e| format!("cannot read the flash: {e}"))
+            },
+        };
+        let image = Image::decode(&mut source)?;
+        Ok((source.bytes, image))
     }
 
     /// Boot: map and copy the app, set the cores' reset addresses.
