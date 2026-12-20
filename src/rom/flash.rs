@@ -2,7 +2,7 @@
 //! `SPIRead`/`SPIWrite`/`SPIEraseSector` names (`esp_rom_spiflash.h`,
 //! `rom/spi_flash.h`).
 //!
-//! Reads come straight off the flash array, as the cache's do. Programs and
+//! Raw reads come straight off the flash array. Programs and
 //! erases go to the part as SPI NOR frames on the flash bus — `WREN`
 //! (0x06), `PP` (0x02) a page at a time, `SE` (0x20), `BE` (0xd8), `CE`
 //! (0xc7) — so the part's own rules (and its record that the array changed)
@@ -15,8 +15,10 @@
 //! and on the S3 behind the pointer `rom_spiflash_legacy_data` at
 //! `0x3fceffe4` — at `0x3fceff00` here, in the ROM's own data RAM.
 //!
-//! Flash encryption is not modelled: the `write_encrypted` family writes
-//! the bytes as given.
+//! The S3's `write_encrypted` calls the XTS and SPI1 peripherals. See the
+//! ESP-IDF v5.5 S3 `rom/spi_flash.h` contract (Apache-2.0). The scratch
+//! buffer's unspecified post-call contents are not modelled. Classic
+//! ESP32 flash encryption is outside this model.
 
 use alloc::vec::Vec;
 
@@ -28,11 +30,17 @@ use rsemu_core::space::{AddressSpace, MemAttrs};
 use rsemu_core::value::Width;
 use rsemu_cpu_xtensa::native::{NativeCall, Outcome};
 
-pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
+pub(super) fn functions(chip: Chip, t: &mut Vec<(&'static str, Func)>) {
+    // Preserve the legacy classic ESP32 service table. Only the S3 has
+    // the external memory XTS peripheral.
+    let (encrypted, enable, disable): (Func, Func, Func) = match chip {
+        Chip::Esp32 => (write, ok, ok),
+        Chip::Esp32S3 => (write_encrypted, encrypted_enable, encrypted_disable),
+    };
     t.extend_from_slice(&[
         ("esp_rom_spiflash_read", read as Func),
         ("esp_rom_spiflash_write", write),
-        ("esp_rom_spiflash_write_encrypted", write),
+        ("esp_rom_spiflash_write_encrypted", encrypted),
         ("esp_rom_spiflash_erase_sector", erase_sector),
         ("esp_rom_spiflash_erase_block", erase_block),
         ("esp_rom_spiflash_erase_chip", erase_chip),
@@ -57,8 +65,8 @@ pub(super) fn functions(t: &mut Vec<(&'static str, Func)>) {
         ("esp_rom_spiflash_read_statushigh", read_statushigh),
         ("esp_rom_spiflash_write_status", write_status),
         ("esp_rom_spiflash_read_user_cmd", read_user_cmd),
-        ("esp_rom_spiflash_write_encrypted_enable", ok),
-        ("esp_rom_spiflash_write_encrypted_disable", ok),
+        ("esp_rom_spiflash_write_encrypted_enable", enable),
+        ("esp_rom_spiflash_write_encrypted_disable", disable),
         ("esp_rom_spiflash_prepare_encrypted_data", ok),
         ("esp_rom_spi_set_op_mode", ok),
         ("esp_rom_spi_set_dtr_swap_mode", ok),
@@ -200,6 +208,81 @@ fn write(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
     c.charge(u64::from(len) / 4);
     c.ret(0);
     Outcome::Done
+}
+
+// The ESP32-S3's SYSTEM and memory SPI1 register addresses. These ROM
+// services access the mapped devices just as a guest driver would.
+const MANUAL_CTRL: u32 = 0x600c_004c;
+const XTS: u32 = 0x600c_c000;
+const SPI1: u32 = 0x6000_2000;
+
+fn encrypted_enable(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
+    if let Some(value) = c.read(MANUAL_CTRL, 4) {
+        c.write(MANUAL_CTRL, 4, value | 1);
+    }
+    Outcome::Done
+}
+
+fn encrypted_disable(_: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
+    if let Some(value) = c.read(MANUAL_CTRL, 4) {
+        c.write(MANUAL_CTRL, 4, value & !1);
+    }
+    Outcome::Done
+}
+
+fn write_encrypted(rom: &Rom, c: &mut NativeCall<'_, '_>) -> Outcome {
+    let (dst, src, len) = (c.arg(0), c.arg(1), c.arg(2));
+    let result = encrypted_program(rom, c, dst, src, len);
+    c.ret(u32::from(!result));
+    Outcome::Done
+}
+
+fn encrypted_program(rom: &Rom, c: &mut NativeCall<'_, '_>, dst: u32, src: u32, len: u32) -> bool {
+    let Some(memory) = rom.bus().slave(ChipSelect(0)).and_then(|s| s.memory()) else {
+        return false;
+    };
+    if !rom.xts.active()
+        || (dst | len) & 31 != 0
+        || src & 3 != 0
+        || src.checked_add(len).is_none()
+        || u64::from(dst) + u64::from(len) > memory.store.len().min(1 << 24)
+        || c.read(XTS + 0x58, 4) != Some(0)
+    {
+        return false;
+    }
+    let Some(previous) = c.read(MANUAL_CTRL, 4) else {
+        return false;
+    };
+    if !c.write(MANUAL_CTRL, 4, previous | 1) {
+        return false;
+    }
+    let mut success = c.write(XTS + 0x40, 4, 1) && c.write(XTS + 0x44, 4, 0);
+    for off in (0..len).step_by(32) {
+        let addr = dst + off;
+        let mut block = [0; 32];
+        let mut check = [0; 32];
+        success = success
+            && c.read_bytes(src + off, &mut block)
+            && c.write_bytes(XTS + (addr % 64), &block)
+            && c.write(XTS + 0x48, 4, addr)
+            && c.write(XTS + 0x4c, 4, 1)
+            && c.read(XTS + 0x58, 4) == Some(2)
+            && c.write(XTS + 0x50, 4, 1)
+            && c.read(XTS + 0x58, 4) == Some(3)
+            && c.write(SPI1, 4, 1 << 30)
+            && c.write(SPI1 + 4, 4, (32 << 24) | addr)
+            && c.write(SPI1, 4, 1 << 25)
+            && rom
+                .xts
+                .read(&memory.store, false, u64::from(addr), &mut check)
+                .is_ok()
+            && check == block;
+        if !c.write(XTS + 0x54, 4, 1) || !success {
+            success = false;
+            break;
+        }
+    }
+    c.write(MANUAL_CTRL, 4, previous) && success
 }
 
 fn erase(rom: &Rom, cmd: u8, addr: Option<u32>) {

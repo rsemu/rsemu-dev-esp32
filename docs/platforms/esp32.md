@@ -165,7 +165,8 @@ vector. This path is untested here, for want of a dump this project may use.
 | interrupt matrix | in DPORT | `esp32s3.intmatrix` | 69 / 99 sources; ORed; the cores' internal numbers disconnected; a source one core sees alone (the ESP32's `GPIO_INTERRUPT_PRO`/`APP`) |
 | DPORT / SYSTEM | `esp32.dport` | `esp32s3.system` | APP core control, cross-core interrupts, cache flush done, the rest stored |
 | RTC_CNTL | `esp32.rtc-cntl` | same | reset reasons, software resets and stalls, RTC watchdog and timer, retention, sleep answered with a wake-up |
-| eFuse | `esp32.efuse` | same | minted from `seed`: MAC, package, revision 3; flash-encryption and secure-boot keys as data |
+| eFuse | `esp32.efuse` | same | MAC, revision, package and synthetic key data minted from `seed` |
+| external memory encryption | — | `esp32s3.xts` | XTS-AES-128 on SPI1, cache, PSRAM and modelled boot reads |
 | cache MMU | `esp32.cache` | `esp32s3.cache` | per-CPU tables on the ESP32, one shared on the S3; normal PSRAM mode |
 | flash, PSRAM | `flash.spinor` cs 0, `psram.qspi` cs 1 | same | the S3's octal PSRAM answers as a QSPI part on the bus |
 | SPI | `esp32.spi` SPI0–3 | memory SPI0/1, GP-SPI2/3 | user transactions, flash commands, the ESP32's SPI DMA, the S3's GDMA |
@@ -187,6 +188,40 @@ vector. This path is untested here, for want of a dump this project may use.
 Everything completes in the register write that starts it except the timers,
 watchdogs, the RTC timer and the cameras, which run on the scheduler's integer
 ticks.
+
+### ESP32-S3 external memory encryption
+
+On the S3, `flash-encryption = true` mints a reproducible XTS-AES-128
+key from `seed` in virtual KEY0. The model sets read protection and
+write-protects the key, its purpose and the boot encryption count. These
+are synthetic fixtures. The seed and snapshot contents are test data and
+provide no confidentiality. Restore a snapshot with the same configuration.
+
+Start with blank synthetic NOR. With SYSTEM's manual SPI encryption bit
+set, load 16, 32 or 64 aligned bytes in the XTS registers at `0x600cc000`.
+The trigger completes synchronously. State 2 indicates a result, and
+release changes it to 3. SPI1 takes that ciphertext for a matching CS0
+page program with a 24-bit address. Destroy clears the pending result.
+Raw SPI reads return ciphertext. Cached CPU reads and the boot model
+decrypt by physical address, including across MMU pages. PSRAM uses its
+own memory type for the tweak. Plaintext app images do not boot in this
+mode. The model never retries an encrypted image as a plaintext one.
+
+The S3 ROM's `esp_rom_spiflash_write_encrypted` uses these same registers.
+The ROM API requires a 32-byte-aligned destination and length and a
+word-aligned source. Its scratch buffer's unspecified post-call contents
+are unmodelled. The S3 model supports the minted KEY0 configuration,
+SPI boot, and automatic cache-based PSRAM access. Dynamic key provisioning,
+XTS-AES-256, manual PSRAM encryption, download mode and encryption latency
+are outside this implementation.
+
+The [ESP32-S3 TRM, chapter 23](https://documentation.espressif.com/esp32-s3_technical_reference_manual_en.pdf#page=910)
+describes the 128-byte data unit and physical address convention.
+The [ESP-IDF v5.5 XTS tests](https://github.com/espressif/esp-idf/tree/8c750b088c7cd857d079c0eeb495da199b359461/components/hal/test_apps/crypto/main/xts_aes)
+provide the public known-answer vector used to check line placement.
+Run `cargo test --features machine-esp32s3 --lib xts::` for the peripheral
+tests and `cargo test --features machine-esp32s3 --test esp32s3_board`
+for the generated app, boot, snapshot and ROM tests.
 
 ## What runs
 
@@ -260,10 +295,8 @@ of Jade's source is read.
   model drops a read stream's unread input on a flush rather than seeking
   back, and sets an unbuffered stream up on its one-byte `_nbuf` rather than
   allocating a buffer.
-- Transparent flash decryption and external memory encryption; secure boot
-  verification. The eFuses carry the keys as data only; the ROM's
-  `write_encrypted` family writes plaintext. Jade's production images are
-  signed for secure boot.
+- Classic ESP32 external memory encryption and secure boot verification on
+  both chips remain unmodelled.
 - The octal PSRAM's own command set beyond its mode registers, HMAC and the
   Digital Signature peripheral, the S3's DMA-mode SHA and AES; the USB OTG
   core's DMA in host mode and its scatter/gather mode (device-mode buffer

@@ -34,7 +34,30 @@ fn espressif_known_answer() {
     assert_eq!(data, CIPHERTEXT);
     transform(&cipher, false, 0x16_0000, &mut data, false).unwrap();
     assert_eq!(data, plain);
+    // Check the position of every supported manual line against the
+    // published full unit, including the upper half of the buffer.
+    for size in 0..=2 {
+        let len = 16usize << size;
+        for offset in (0..UNIT).step_by(len) {
+            let mut regs = Registers {
+                size,
+                address: 0x16_0000 + offset as u32,
+                ..Default::default()
+            };
+            for (i, chunk) in plain[offset..offset + len]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+            {
+                regs.plain[(offset % 64) / 4 + i] = u32::from_le_bytes(*chunk);
+            }
+            let line = regs.calculate(&cipher).unwrap();
+            assert_eq!(&line.bytes[..len], &CIPHERTEXT[offset..offset + len]);
+        }
+    }
 }
+
 fn io(d: &dyn Device, name: &str) -> Arc<dyn MemOps> {
     let region = d.region(name).unwrap();
     let RegionKind::Io(ops) = region.kind() else {

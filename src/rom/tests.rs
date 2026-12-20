@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn every_modelled_name_resolves_on_at_least_one_chip() {
-    for (name, _) in table() {
+    for (name, _) in table(Chip::Esp32).into_iter().chain(table(Chip::Esp32S3)) {
         assert!(
             address_of(Chip::Esp32, name).is_some() || address_of(Chip::Esp32S3, name).is_some(),
             "`{name}` is in neither ROM's symbol table"
@@ -44,7 +44,12 @@ fn the_helpers_assemble_past_every_symbol() {
 fn the_state_round_trips_through_a_snapshot() {
     use rsemu_core::state::{MachineShape, Migrations, StateReader, StateWriter};
 
-    let rom = Rom::new(Chip::Esp32S3, 384 << 10, Arc::new(SpiBus::new()));
+    let rom = Rom::new(
+        Chip::Esp32S3,
+        384 << 10,
+        Arc::new(SpiBus::new()),
+        Arc::default(),
+    );
     rom.with_state(|s| {
         s.putc = [PUTC_UART, 0x4200_1234];
         s.console = 1;
@@ -69,7 +74,12 @@ fn the_state_round_trips_through_a_snapshot() {
         w.to_vec().unwrap()
     };
     let bytes = save(&rom);
-    let other = Rom::new(Chip::Esp32S3, 384 << 10, Arc::new(SpiBus::new()));
+    let other = Rom::new(
+        Chip::Esp32S3,
+        384 << 10,
+        Arc::new(SpiBus::new()),
+        Arc::default(),
+    );
     let reader = StateReader::new(&bytes).unwrap();
     let chunk = reader
         .load("boot", "esp32.boot", 1, &Migrations::new())

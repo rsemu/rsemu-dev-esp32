@@ -31,10 +31,22 @@ pub(crate) fn flash_with(image: &[u8]) -> Vec<u8> {
 
 /// Build the catalog's `name` with `flash` in its flash.
 pub(crate) fn board(name: &str, flash: &[u8], size: (u32, u32)) -> Board {
+    board_with_params(name, flash, size, &[])
+}
+
+pub(crate) fn board_with_params(
+    name: &str,
+    flash: &[u8],
+    size: (u32, u32),
+    params: &[(&str, &str)],
+) -> Board {
     let entry = catalog::machine(name).unwrap_or_else(|| panic!("this build ships {name}"));
     let mut options = catalog::build_options()
         .expect("the catalog agrees with itself")
         .with_media("flash", flash);
+    for &(key, value) in params {
+        options = options.with_param(key, value);
+    }
     capture::install(&mut options).expect("the panel capture");
     let registry = catalog::registry().expect("a registry");
     let machine = match rsemu_core::machine::build(entry.name, entry.source, &registry, &options) {

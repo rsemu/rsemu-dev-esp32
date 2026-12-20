@@ -304,3 +304,125 @@ fn sha_uses_the_boards_gdma_transmit_channel() {
     );
     assert_ne!(b.peek(DMA + 0x68) & 2, 0, "GDMA OUT_EOF");
 }
+
+fn encrypted_board() -> Board {
+    harness::board_with_params(
+        "esp32s3",
+        &[],
+        (170, 320),
+        &[
+            ("flash-encryption", "true"),
+            ("flash-size", "512K"),
+            ("seed", "4815"),
+        ],
+    )
+}
+
+fn program_app(b: &Board, mut app: Vec<u8>) {
+    use rsemu_core::{space::MemAttrs, value::Width};
+    const XTS: u32 = 0x600c_c000;
+    const SPI1: u32 = 0x6000_2000;
+    const CTRL: u32 = 0x600c_004c;
+    let space = b.machine.space("mem").unwrap();
+    let wr = |a: u32, v: u32| {
+        space
+            .write(a.into(), Width::U32, v.into(), MemAttrs::DEFAULT)
+            .unwrap()
+    };
+    app.resize(app.len().next_multiple_of(64), 0xff);
+    wr(CTRL, 1);
+    wr(XTS + 0x40, 2);
+    wr(XTS + 0x44, 0);
+    for (i, chunk) in app.as_chunks::<64>().0.iter().enumerate() {
+        let offset = APP_OFFSET + 64 * i as u32;
+        for (j, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            wr(XTS + 4 * j as u32, u32::from_le_bytes(*word));
+        }
+        wr(XTS + 0x48, offset);
+        wr(XTS + 0x4c, 1);
+        assert_eq!(b.peek(XTS + 0x58), 2);
+        wr(XTS + 0x50, 1);
+        assert_eq!(b.peek(XTS + 0x58), 3);
+        wr(SPI1, 1 << 30);
+        wr(SPI1 + 4, (64 << 24) | offset);
+        wr(SPI1, 1 << 25);
+        wr(XTS + 0x54, 1);
+    }
+    wr(CTRL, 0);
+}
+
+#[test]
+fn blank_flash_can_be_programmed_by_xts_and_booted_through_the_s3_cache() {
+    let mut b = encrypted_board();
+    program_app(&b, image(ESP32S3, APP_OFFSET));
+    let mut out = Vec::new();
+    b.run_us(10000, &mut out);
+    assert_eq!(String::from_utf8_lossy(&out), expected(ESP32S3));
+    assert_eq!(b.peek(ESP32S3.dram + slot::IROM), IROM_MAGIC);
+    assert_eq!(b.peek(ESP32S3.dram + slot::PSRAM), PSRAM_MAGIC);
+    let snapshot = b.machine.save().unwrap();
+    let mut restored = encrypted_board();
+    restored.machine.load(&snapshot).unwrap();
+    assert_eq!(restored.peek(0x3c10_0008), PSRAM_MAGIC);
+    assert_eq!(
+        restored.machine.state_hash().unwrap(),
+        b.machine.state_hash().unwrap()
+    );
+}
+
+#[test]
+fn the_s3_rom_rejects_misalignment_and_encrypts_across_a_page() {
+    use rsemu_core::{space::MemAttrs, value::Width};
+    let mut b = encrypted_board();
+    program_app(&b, program::s3_rom_encrypted_write());
+    b.run_us(1000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32S3.dram), 1);
+    assert_eq!(b.peek(ESP32S3.dram + 4), 1);
+    assert_eq!(b.peek(ESP32S3.dram + 8), 0);
+    assert_eq!(b.peek(0x600c_004c) & 1, 0);
+    b.machine
+        .space("mem")
+        .unwrap()
+        .write(0x600c_5000, Width::U32, 3, MemAttrs::DEFAULT)
+        .unwrap();
+    for i in 0u32..16 {
+        assert_eq!(b.peek(0x3c00_00e0 + 4 * i), 0x0403_0201 + i * 0x0404_0404);
+    }
+}
+
+#[test]
+fn s3_rom_encrypted_program_without_a_minted_key_returns_an_error() {
+    use rsemu_core::{space::MemAttrs, value::Width};
+    let mut b = board(
+        "esp32s3",
+        &flash_with(&program::s3_rom_encrypted_write()),
+        (170, 320),
+    );
+    b.run_us(1000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32S3.dram), 1);
+    assert_eq!(b.peek(ESP32S3.dram + 8), 1);
+    b.machine
+        .space("mem")
+        .unwrap()
+        .write(0x600c_5000, Width::U32, 3, MemAttrs::DEFAULT)
+        .unwrap();
+    assert_eq!(b.peek(0x3c00_00e0), u32::MAX);
+}
+
+#[test]
+fn s3_encrypted_boot_does_not_retry_a_plaintext_app() {
+    let mut b = harness::board_with_params(
+        "esp32s3",
+        &flash_with(&image(ESP32S3, APP_OFFSET)),
+        (170, 320),
+        &[
+            ("flash-encryption", "true"),
+            ("flash-size", "512K"),
+            ("seed", "4815"),
+        ],
+    );
+    let mut out = Vec::new();
+    b.run_us(10_000, &mut out);
+    assert!(out.is_empty());
+    assert_ne!(b.peek(ESP32S3.dram + slot::IROM), IROM_MAGIC);
+}

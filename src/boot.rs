@@ -708,6 +708,7 @@ struct Inner {
     chip: Chip,
     part: Part,
     bus: Arc<SpiBus>,
+    xts: Arc<super::xts::Link>,
     app_offset: u64,
     mode: BootMode,
     rom_image: bool,
@@ -792,12 +793,18 @@ impl Boot {
         let rom_bytes = image(rom, p.rom_len, "rom")?;
         let rom_image = rom_bytes.is_some();
         let bus = buses::attach(props, &bus_name)?;
+        let xts = if chip == Chip::Esp32S3 {
+            super::xts::Link::attach(props)?
+        } else {
+            Arc::default()
+        };
         #[cfg(feature = "cpu-xtensa")]
         let model = (!rom_image).then(|| {
             Arc::new(super::rom::Rom::new(
                 chip,
                 p.rom_len as u32,
                 Arc::clone(&bus),
+                Arc::clone(&xts),
             ))
         });
         #[cfg(feature = "cpu-xtensa")]
@@ -842,6 +849,7 @@ impl Boot {
             chip,
             part: p,
             bus,
+            xts,
             app_offset,
             mode,
             rom_image,
@@ -948,9 +956,23 @@ impl Inner {
     ) -> ::core::result::Result<(Vec<u8>, Image), String> {
         let len = flash.len().saturating_sub(offset).min(16 << 20) as usize;
         let mut bytes = alloc::vec![0u8; len];
-        flash
-            .read_at(offset, &mut bytes)
-            .map_err(|e| format!("cannot read the flash: {e}"))?;
+        if self.xts.active() {
+            // Never retry an encrypted boot as a raw image. Check the
+            // encrypted header before decrypting the rest of an empty slot.
+            let head = len.min(128);
+            self.xts
+                .read(flash, false, offset, &mut bytes[..head])
+                .map_err(|e| format!("cannot read the flash header: {e}"))?;
+            if bytes.first() == Some(&MAGIC) {
+                self.xts
+                    .read(flash, false, offset + head as u64, &mut bytes[head..])
+                    .map_err(|e| format!("cannot read the flash: {e}"))?;
+            }
+        } else {
+            flash
+                .read_at(offset, &mut bytes)
+                .map_err(|e| format!("cannot read the flash: {e}"))?;
+        }
         let image = Image::parse(&bytes)?;
         Ok((bytes, image))
     }

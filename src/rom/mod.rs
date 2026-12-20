@@ -156,6 +156,7 @@ pub(crate) struct Rom {
     helpers: callout::Helpers,
     code: Vec<u8>,
     bus: Arc<SpiBus>,
+    xts: Arc<crate::xts::Link>,
     state: Mutex<RomState>,
     diags: Mutex<Vec<String>>,
     /// The boot the ROM runs whenever the PRO CPU starts: the address of its
@@ -178,14 +179,14 @@ impl fmt::Debug for Rom {
 
 /// Every function this model has, by its ROM symbol name. A name the
 /// chip's ROM does not export is skipped.
-fn table() -> Vec<(&'static str, Func)> {
+fn table(chip: Chip) -> Vec<(&'static str, Func)> {
     let mut t: Vec<(&'static str, Func)> = Vec::new();
     libc::functions(&mut t);
     newlib::functions(&mut t);
     libgcc::functions(&mut t);
     hash::functions(&mut t);
     sys::functions(&mut t);
-    flash::functions(&mut t);
+    flash::functions(chip, &mut t);
     cache::functions(&mut t);
     opi::functions(&mut t);
     inflate::functions(&mut t);
@@ -221,9 +222,14 @@ pub(crate) fn symbol_at(chip: Chip, addr: u32) -> Option<(&'static str, u32)> {
 impl Rom {
     /// The model for `chip`'s ROM of `rom_len` bytes from `0x4000_0000`,
     /// reaching the flash on `bus` at chip select 0.
-    pub(crate) fn new(chip: Chip, rom_len: u32, bus: Arc<SpiBus>) -> Rom {
+    pub(crate) fn new(
+        chip: Chip,
+        rom_len: u32,
+        bus: Arc<SpiBus>,
+        xts: Arc<crate::xts::Link>,
+    ) -> Rom {
         let mut funcs = BTreeMap::new();
-        for (name, f) in table() {
+        for (name, f) in table(chip) {
             for &(addr, sym) in symbols(chip) {
                 if sym == name {
                     funcs.entry(addr).or_insert((sym, f));
@@ -239,6 +245,7 @@ impl Rom {
             helpers,
             code,
             bus,
+            xts,
             state: Mutex::with_rank(LockRank::DEVICE, RomState::new(chip)),
             diags: Mutex::with_rank(LockRank::DEVICE, Vec::new()),
             reboot: Mutex::with_rank(LockRank::DEVICE, None),
@@ -483,7 +490,7 @@ pub(super) fn read_cstr(c: &mut NativeCall<'_, '_>, addr: u32, max: usize) -> Ve
 /// `(symbol, address)` for every function modelled on `chip`.
 #[cfg(test)]
 pub(crate) fn modelled_names(chip: Chip) -> Vec<(&'static str, u32)> {
-    let rom = table();
+    let rom = table(chip);
     let mut out = Vec::new();
     for (name, _) in rom {
         if let Some(a) = address_of(chip, name) {

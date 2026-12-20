@@ -26,7 +26,7 @@
 # ---------------------------------------------------------------------------
 #
 # Modelled: both cores; SYSTEM; the interrupt matrix; RTC_CNTL; the eFuses;
-# the cache MMU over the flash and the PSRAM (the MMU's SPIRAM bit picks the
+# XTS-AES-128 and the cache MMU over flash and PSRAM (the SPIRAM bit picks the
 # PSRAM); the memory SPI controllers (flash commands) and GP-SPI2/3; UART0-2;
 # the timer groups; the system timer; GPIO; I2C0/1; LEDC; GDMA; LCD_CAM's
 # camera side; EXTMEM's cache control (operations complete at once); the USB
@@ -52,6 +52,8 @@ machine "esp32s3" {
   param app-offset = 0x10000
   param boot-mode = "auto"
   param seed = 1
+  # Synthetic XTS-AES-128 with a fixed virtual KEY0 minted from seed.
+  # Start with erased test media and program encrypted lines through SPI1.
   param flash-encryption = false
   param secure-boot = false
   param camera = "gc0308"
