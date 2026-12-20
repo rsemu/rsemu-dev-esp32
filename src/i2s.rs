@@ -30,7 +30,8 @@
 //!   1 (16-bit, the camera-mode setting) two samples make a 32-bit word, the
 //!   earlier in bits 31:16 — a sample left over at a line's end waits for the
 //!   next line — and with 2 or 3 (32-bit) a sample is a word of its own, in
-//!   bits 15:0. The sample is the sensor's data shifted to the I2S data input
+//!   bits 31:16 (esp32-camera v2.1.7, `SM_0A00_0B00`, rsemu/rsemu#290).
+//!   The sample is the sensor's data shifted to the I2S data input
 //!   its `D0` is routed to, the `data-shift` property (default 0): an 8-bit
 //!   sensor routed to `I2SnI_Data_in[15:8]` is `data-shift = 8`.
 //! * **The in-link DMA** (§2.3.2, §2.6), which this block masters itself
@@ -254,7 +255,7 @@ impl State {
         let mut words = Vec::with_capacity(samples.len());
         for s in samples {
             if !pairs {
-                words.push(u32::from(s));
+                words.push(u32::from(s) << 16);
             } else if let Some(first) = self.half.take() {
                 words.push((u32::from(first) << 16) | u32::from(s));
             } else {

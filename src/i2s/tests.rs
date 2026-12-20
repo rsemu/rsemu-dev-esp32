@@ -153,13 +153,18 @@ fn a_sample_left_over_waits_and_thirty_two_bit_mode_takes_one_a_word() {
     );
     assert_eq!(r.get(RAM) & OWNER, OWNER, "RXEOF_NUM 0: no EOF");
 
-    let r = rig(frame(1, 2, 1, 1), 0);
-    r.arm(1, 64);
-    r.camera(3, 2);
-    r.i2s.advance_to(6);
-    assert_eq!(r.get(RAM + 0x1000), 0);
-    assert_eq!(r.get(RAM + 0x1004), 1);
-    assert_eq!(r.get(RAM), SUC_EOF | (8 << 12) | 64);
+    // The high-speed camera driver reads bits 23:16 for D0 on input 0.
+    for mode in [2, 3] {
+        for shift in [0, 8] {
+            let r = rig(frame(1, 2, 1, 1), shift);
+            r.arm(1, 64);
+            r.camera(mode, 2);
+            r.i2s.advance_to(6);
+            assert_eq!(r.get(RAM + 0x1000), 0);
+            assert_eq!(r.get(RAM + 0x1004), 1 << (16 + shift));
+            assert_eq!(r.get(RAM), SUC_EOF | (8 << 12) | 64);
+        }
+    }
 }
 
 #[test]
