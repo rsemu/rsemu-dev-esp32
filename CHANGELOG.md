@@ -10,6 +10,21 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.4](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.3...v0.2.4) - 2026-12-20
+
+### Fixed
+
+- *(rom)* report the ESP32-S3 boot print settings
+- *(rom)* return from QIO flash pin selection
+- *(spi)* align partial address bytes before the dummy phase
+- *(i2s)* put single camera samples in the upper halfword
+- *(uart)* report ESP32 FIFO read and write positions
+- *(boot)* handle reserved app segments and pass the ESP32 clock rates
+- *(dmadesc)* restore snapshots between DMA descriptors
+
+### Other
+
+- *(i2s)* restore a board with an idle camera DMA list
 ## [0.2.3](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.2...v0.2.3) - 2026-12-13
 
 ### Other
