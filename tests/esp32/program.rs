@@ -809,6 +809,41 @@ pub(crate) fn self_reset_image() -> Vec<u8> {
     )
 }
 
+/// An app that restarts on every boot, as one that aborts in start-up
+/// does: ESP-IDF v5.5 esp_restart_noos on core 0
+/// (components/esp_system/port/soc/esp32/system_internal.c). Reset and
+/// stall APP, clear its entry, then reset APP and PRO through the ROM.
+pub(crate) fn reboot_loop_image() -> Vec<u8> {
+    const RTC: u32 = 0x3ff4_8000;
+    const APP_ENTRY: u32 = 0x3ff0_0038;
+    const SOFTWARE_RESET_CPU: u32 = 0x4000_8264;
+    const STALL: u32 = 0x21 << 20;
+    let mut a = Asm::new(ESP32.iram);
+    let pool = Pool::new(&mut a, &[RTC, APP_ENTRY, STALL, SOFTWARE_RESET_CPU]);
+    let pro = a.here();
+    pool.ld(&mut a, 2, RTC);
+    for cpu in [1, 1, 0] {
+        if cpu == 0 {
+            pool.ld(&mut a, 4, APP_ENTRY);
+            a.movi(5, 0);
+            a.s32i(5, 4, 0);
+        }
+        pool.ld(&mut a, 8, SOFTWARE_RESET_CPU);
+        a.movi(10, cpu);
+        a.callx(2, 8);
+        pool.ld(&mut a, 4, STALL);
+        a.s32i(4, 2, 0xac);
+        a.l32i(4, 2, 0);
+        a.movi(5, 2);
+        a.or(4, 4, 5);
+        a.s32i(4, 2, 0);
+    }
+    let wait = a.mark();
+    a.j(wait);
+    a.align(4, 0);
+    build_image(ESP32.chip_id, pro, &[(ESP32.iram, a.finish())])
+}
+
 /// Exercise the ROM's encrypted page writes on synthetic, erased NOR.
 /// Return codes live at DRAM + 4 and + 8, with completion at DRAM + 0.
 pub(crate) fn s3_rom_encrypted_write() -> Vec<u8> {

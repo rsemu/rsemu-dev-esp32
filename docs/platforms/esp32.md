@@ -109,6 +109,10 @@ A PRO program counter at `0x40000400` can mean the ROM is waiting for a
 reset or the loader failed to find an image. In an embedded frontend, use
 `rsemu_dev_esp32::boot::last_attempt(&machine, "boot")` before reset and
 again after stepping. The number increases each time the loader returns.
+A core that resets itself through the ROM waits at that address until its
+scheduler round ends, and a frontend reads the cores between rounds. An app
+that aborts in every start-up therefore shows `0x40000400` at each read
+while it reboots, and only the rising number tells that from a stop.
 The result holds the selected offset and entry on success or a diagnostic
 on failure. Loading a snapshot clears the result and retains the local
 counter. No diagnostic state is written to the snapshot.

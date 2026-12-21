@@ -402,6 +402,30 @@ fn pro_software_reset_reenters_the_loader_from_the_rom_call() {
     }
 }
 
+/// An app that aborts in every start-up reboots for ever. Between rounds
+/// PRO stands at the ROM's reset vector, where it asked for its reset, so
+/// only the loader's count tells the loop from a core left there.
+#[test]
+fn a_reboot_loop_keeps_entering_the_loader() {
+    use rsemu_dev_esp32::boot::last_attempt;
+
+    let mut b = board(
+        "esp32",
+        &flash_with(&program::reboot_loop_image()),
+        (135, 240),
+    );
+    let mut seen = 0;
+    for _ in 0..4 {
+        b.run_us(5_000, &mut Vec::new());
+        let attempt = last_attempt(&b.machine, "boot").unwrap();
+        assert!(attempt.result.is_ok());
+        assert!(attempt.number > seen, "stopped at {seen}");
+        seen = attempt.number;
+        assert_eq!(b.peek(0x3ff4_8034) & 0xfff, 12 | 12 << 6);
+    }
+    assert!(seen >= 8, "{seen} boots in 20 ms");
+}
+
 /// PSRAM retains its bus mode across a CPU restart. An ESP32 driver must
 /// leave QPI before it can read the ID in single-line SPI mode again.
 #[test]
