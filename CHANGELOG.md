@@ -10,6 +10,20 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.13](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.12...v0.2.13) - 2026-12-21
+
+### Added
+
+- *(esp32)* report image loader attempts across CPU resets
+- *(esp32)* connect classic flash encryption to SPI1, the cache and boot
+
+### Fixed
+
+- *(esp32)* report 0x0B for an ESP32 MWDT1 CPU reset
+
+### Other
+
+- *(esp32)* keep a guest that restarts on every boot entering the loader
 ## [0.2.12](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.11...v0.2.12) - 2026-12-20
 
 ### Other
