@@ -318,8 +318,9 @@ impl OutPin {
 
 /// Why each core last left reset, as `RTC_CNTL_RESET_STATE_REG` reports it
 /// (`soc/reset_reasons.h`: 1 power-on, 3 software system reset, 7/8 a timer
-/// group's watchdog resetting the digital core, 0x0b/0x11 one resetting a
-/// CPU, 0x0c a software CPU reset, 0x0d/0x10 the RTC watchdog).
+/// group's watchdog resetting the digital core, 0x0b one resetting a CPU
+/// (the S3's MWDT1: 0x11), 0x0c a software CPU reset, 0x0d/0x10 the RTC
+/// watchdog).
 ///
 /// The devices that reset something write the code here before they act,
 /// and `esp32.rtc-cntl` reads it: a rendezvous of the machine

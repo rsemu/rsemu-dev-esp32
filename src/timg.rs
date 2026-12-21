@@ -470,8 +470,14 @@ impl Shared {
         match action {
             Action::None => {}
             Action::Cpu => {
-                // MWDT0 resets the PRO CPU, MWDT1 the APP CPU (§11.3.2).
-                let code = if self.index == 0 { 0x0b } else { 0x11 };
+                // MWDT0 resets the PRO CPU, MWDT1 the APP CPU (§11.3.2). The
+                // ESP32 reports one reason for both (`soc/reset_reasons.h`:
+                // `RESET_REASON_CPU0_MWDT0` and `_CPU1_MWDT1` are 0x0B); the
+                // S3 has 0x11 for MWDT1.
+                let code = match (self.chip, self.index) {
+                    (Chip::Esp32S3, 1) => 0x11,
+                    _ => 0x0b,
+                };
                 self.cause.set(self.index, code);
                 self.cpu_reset.drive(true);
                 self.cpu_reset.drive(false);

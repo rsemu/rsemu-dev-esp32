@@ -1,4 +1,5 @@
 use super::*;
+use crate::POWER_ON;
 use crate::testutil::{Probe, probe_wire, snapshot_round_trip};
 
 fn timg(chip: Chip) -> (Timg, Arc<Probe>) {
@@ -129,6 +130,33 @@ fn the_watchdog_is_write_protected_and_fires_its_stages() {
     assert!(!wdt.high(), "fed at 999");
     t.advance_to(1999);
     assert!(wdt.high(), "stage 0 interrupts");
+}
+
+/// ESP-IDF `soc/esp32/include/soc/reset_reasons.h` gives both timer
+/// groups' CPU resets reason 0x0B. Only the S3's header has 0x11 for MWDT1.
+#[test]
+fn a_cpu_reset_stage_records_each_parts_reason() {
+    for (chip, index, reason) in [
+        (Chip::Esp32, 0, 0x0b),
+        (Chip::Esp32, 1, 0x0b),
+        (Chip::Esp32S3, 0, 0x0b),
+        (Chip::Esp32S3, 1, 0x11),
+    ] {
+        let cause = Arc::new(ResetCause::default());
+        let t = Timg::build(chip, index, 40_000_000, 150_000, Arc::clone(&cause));
+        let reset = Probe::new();
+        t.connect("cpu-reset", probe_wire(&reset)).unwrap();
+        t.announce("");
+        w(&t, WDTWPROTECT, WDT_KEY);
+        w(&t, WDTCONFIG1, 1 << 16);
+        w(&t, WDTCONFIG2, 1000);
+        w(&t, WDTCONFIG0, EN | (2 << 29));
+        t.advance_to(999);
+        assert_eq!(cause.get(index), POWER_ON);
+        t.advance_to(1000);
+        assert_eq!(cause.get(index), reason, "{chip:?} MWDT{index}");
+        assert_eq!(cause.get(1 - index), POWER_ON, "only its own core");
+    }
 }
 
 #[test]
