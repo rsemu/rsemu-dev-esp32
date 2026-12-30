@@ -109,13 +109,33 @@ A PRO program counter at `0x40000400` can mean the ROM is waiting for a
 reset or the loader failed to find an image. In an embedded frontend, use
 `rsemu_dev_esp32::boot::last_attempt(&machine, "boot")` before reset and
 again after stepping. The number increases each time the loader returns.
-A core that resets itself through the ROM waits at that address until its
-scheduler round ends, and a frontend reads the cores between rounds. An app
-that aborts in every start-up therefore shows `0x40000400` at each read
-while it reboots, and only the rising number tells that from a stop.
+The ROM uses `0x40000400` as its parking address. With
+`rsemu-cpu-xtensa` 0.2.5 a running core takes its own CPU reset as the
+instruction completes. Many boots can fit into one scheduler round.
+A system reset goes through the machine instead. A single program
+counter sample cannot distinguish a restart loop from a failed reload.
 The result holds the selected offset and entry on success or a diagnostic
-on failure. Loading a snapshot clears the result and retains the local
-counter. No diagnostic state is written to the snapshot.
+on failure. `Attempt::reset_causes` captures the RTC reset codes for PRO
+and APP at loader entry. `Attempt::failures` counts all failures so far,
+including any between samples. Loading a snapshot clears the last result
+and keeps both local counters. These diagnostics do not enter the snapshot.
+
+The same information is available in the monitor. Run this sequence twice
+to compare the attempt and failure counts across scheduling rounds.
+
+```text
+run 10ms
+device boot
+device rtc
+```
+
+A rising `attempts` count with stable `failures` and an `entry` address
+means the loader keeps handing off successfully. A `load_error` gives
+the reason the latest attempt stopped. Compare `pro_reset_at_boot` and
+`app_reset_at_boot` with `device rtc`'s current `pro_reset` and
+`app_reset`. A new request can change the live codes before the next
+loader invocation. For example, `0x0c` indicates a software CPU reset,
+`0x03` a software system reset and `0x01` power-on.
 
 ## The ROM model
 

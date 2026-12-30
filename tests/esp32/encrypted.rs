@@ -202,6 +202,8 @@ fn distinguish_a_missing_reset_from_a_failed_image_reload() {
     b.run_us(2000, &mut Vec::new());
     let loaded = last_attempt(&b.machine, "boot").unwrap();
     assert_eq!(loaded.number, 1);
+    assert_eq!(loaded.failures, 0);
+    assert_eq!(loaded.reset_causes, [1, 1]);
     assert_eq!(
         loaded.result.as_ref().unwrap().offset,
         u64::from(APP_OFFSET)
@@ -218,6 +220,15 @@ fn distinguish_a_missing_reset_from_a_failed_image_reload() {
     b.run_us(2000, &mut Vec::new());
     let failed = last_attempt(&b.machine, "boot").unwrap();
     assert_eq!(failed.number, 2);
+    assert_eq!(failed.failures, 1);
+    assert_eq!(failed.reset_causes, [12, 1]);
+    let view = format!("{:#?}", b.machine.device("boot").unwrap().device());
+    assert!(
+        view.contains("attempts: 2") && view.contains("load_error"),
+        "{view}"
+    );
+    let rtc = format!("{:#?}", b.machine.device("rtc").unwrap().device());
+    assert!(rtc.contains("pro_reset: 0x0c"), "{rtc}");
     assert!(failed.result.as_ref().unwrap_err().contains("0x10000"));
     assert_eq!(b.peek(0x3ff4_8034) & 63, 12);
     b.machine.load(&saved).unwrap();
@@ -226,5 +237,12 @@ fn distinguish_a_missing_reset_from_a_failed_image_reload() {
     b.run_us(2000, &mut Vec::new());
     let again = last_attempt(&b.machine, "boot").unwrap();
     assert_eq!(again.number, 3);
+    assert_eq!(again.failures, 1);
+    assert_eq!(again.reset_causes, [12, 1]);
+    let view = format!("{:#?}", b.machine.device("boot").unwrap().device());
+    assert!(
+        view.contains("image_offset: 0x10000") && !view.contains("load_error"),
+        "{view}"
+    );
     assert_eq!(again.result, loaded.result);
 }

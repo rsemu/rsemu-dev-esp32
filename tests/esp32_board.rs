@@ -402,9 +402,8 @@ fn pro_software_reset_reenters_the_loader_from_the_rom_call() {
     }
 }
 
-/// An app that aborts in every start-up reboots for ever. Between rounds
-/// PRO stands at the ROM's reset vector, where it asked for its reset, so
-/// only the loader's count tells the loop from a core left there.
+/// The core takes its own reset as the instruction completes. Even a
+/// fraction of a scheduler round can see several trips through the ROM.
 #[test]
 fn a_reboot_loop_keeps_entering_the_loader() {
     use rsemu_dev_esp32::boot::last_attempt;
@@ -414,11 +413,17 @@ fn a_reboot_loop_keeps_entering_the_loader() {
         &flash_with(&program::reboot_loop_image()),
         (135, 240),
     );
-    let mut seen = 0;
+    b.machine
+        .step_until(rsemu_core::clock::GlobalTime::from_nanos(10_000))
+        .unwrap();
+    let mut seen = last_attempt(&b.machine, "boot").unwrap().number;
+    assert!(seen > 1, "a CPU reset waited for the next scheduler round");
     for _ in 0..4 {
         b.run_us(5_000, &mut Vec::new());
         let attempt = last_attempt(&b.machine, "boot").unwrap();
         assert!(attempt.result.is_ok());
+        assert_eq!(attempt.failures, 0);
+        assert_eq!(attempt.reset_causes, [12, 12]);
         assert!(attempt.number > seen, "stopped at {seen}");
         seen = attempt.number;
         assert_eq!(b.peek(0x3ff4_8034) & 0xfff, 12 | 12 << 6);
@@ -497,6 +502,13 @@ fn early_restart_reenters_the_loader_before_app_cpu_release() {
             assert_eq!(b.peek(ESP32.dram), 0x1234_5678);
             let reason = if system { 3 } else { 12 };
             assert_eq!(b.peek(0x3ff4_8034) & 0xfff, reason | reason << 6);
+            let attempt = rsemu_dev_esp32::boot::last_attempt(&b.machine, "boot").unwrap();
+            assert_eq!(attempt.number, 2);
+            assert_eq!(attempt.failures, 0);
+            assert_eq!(attempt.reset_causes, [reason, reason]);
+            let report = attempt.result.as_ref().unwrap();
+            assert_eq!(report.offset, offset.into());
+            assert_eq!(report.bootloader, offset == 0x1000);
         }
     }
 }

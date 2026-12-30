@@ -499,6 +499,14 @@ pub struct RtcCntl {
 impl fmt::Debug for RtcCntl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RtcCntl")
+            .field(
+                "pro_reset",
+                &format_args!("{:#04x}", self.shared.cause.get(0)),
+            )
+            .field(
+                "app_reset",
+                &format_args!("{:#04x}", self.shared.cause.get(1)),
+            )
             .field("shared", &self.shared)
             .finish_non_exhaustive()
     }

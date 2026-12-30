@@ -425,4 +425,8 @@ fn s3_encrypted_boot_does_not_retry_a_plaintext_app() {
     b.run_us(10_000, &mut out);
     assert!(out.is_empty());
     assert_ne!(b.peek(ESP32S3.dram + slot::IROM), IROM_MAGIC);
+    let attempt = rsemu_dev_esp32::boot::last_attempt(&b.machine, "boot").unwrap();
+    assert_eq!(attempt.failures, 1);
+    assert_eq!(attempt.reset_causes, [1, 1]);
+    assert!(attempt.result.is_err());
 }

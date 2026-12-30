@@ -716,6 +716,13 @@ pub struct Report {
 pub struct Attempt {
     /// One-based invocation number on this machine, including failures.
     pub number: u64,
+    /// Failed attempts up to and including this one. Like `number`, this
+    /// is a local diagnostic counter and survives a snapshot restore.
+    pub failures: u64,
+    /// RTC_CNTL reset causes at loader entry, in PRO, APP order.
+    /// A subsequent reset request can change the live registers before
+    /// the next loader invocation.
+    pub reset_causes: [u32; 2],
     /// Image placement or the reason the loader parked the PRO core.
     pub result: ::core::result::Result<Report, String>,
 }
@@ -769,12 +776,18 @@ struct Binding {
     requester: RequesterId,
     cells: [Option<Arc<AtomicU64>>; 2],
     attempts: u64,
+    failures: u64,
+    reset_causes: [u32; 2],
     last: Option<::core::result::Result<Report, String>>,
 }
 
 impl Binding {
-    fn record(&mut self, result: ::core::result::Result<Report, String>) {
+    fn record(&mut self, causes: [u32; 2], result: ::core::result::Result<Report, String>) {
         self.attempts = self.attempts.saturating_add(1);
+        if result.is_err() {
+            self.failures = self.failures.saturating_add(1);
+        }
+        self.reset_causes = causes;
         self.last = Some(result);
     }
 }
@@ -787,6 +800,7 @@ struct Inner {
     part: Part,
     bus: Arc<SpiBus>,
     storage: super::flashcrypt::Storage,
+    cause: Arc<super::ResetCause>,
     app_offset: u64,
     mode: BootMode,
     rom_image: bool,
@@ -809,10 +823,31 @@ pub struct Boot {
 
 impl fmt::Debug for Boot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Boot")
-            .field("chip", &self.inner.chip)
-            .field("app_offset", &self.inner.app_offset)
-            .finish_non_exhaustive()
+        let mut out = f.debug_struct("Boot");
+        out.field("chip", &self.inner.chip)
+            .field("app_offset", &format_args!("{:#x}", self.inner.app_offset));
+        // The monitor's `device boot` uses this view. Report just enough
+        // to distinguish a restart loop from a failed reload.
+        if let Some(b) = self.inner.binding.try_lock() {
+            out.field("attempts", &b.attempts)
+                .field("failures", &b.failures);
+            if let Some(last) = &b.last {
+                let [pro, app] = b.reset_causes;
+                out.field("pro_reset_at_boot", &format_args!("{pro:#04x}"))
+                    .field("app_reset_at_boot", &format_args!("{app:#04x}"));
+                match last {
+                    Ok(report) => {
+                        out.field("image_offset", &format_args!("{:#x}", report.offset))
+                            .field("entry", &format_args!("{:#010x}", report.entry))
+                            .field("bootloader", &report.bootloader);
+                    }
+                    Err(reason) => {
+                        out.field("load_error", reason);
+                    }
+                }
+            }
+        }
+        out.finish_non_exhaustive()
     }
 }
 
@@ -924,6 +959,7 @@ impl Boot {
             part: p,
             bus,
             storage,
+            cause: super::ResetCause::attach(props)?,
             app_offset,
             mode,
             rom_image,
@@ -1008,9 +1044,10 @@ impl Inner {
     /// say whether there was something to start.
     #[cfg_attr(not(feature = "cpu-xtensa"), allow(dead_code))]
     fn boot_now(&self, space: &AddressSpace, attrs: MemAttrs) -> bool {
+        let causes = [self.cause.get(0), self.cause.get(1)];
         let result = self.boot_into(space, attrs.requester);
         let ok = result.is_ok();
-        self.binding.lock().record(result);
+        self.binding.lock().record(causes, result);
         ok
     }
 
@@ -1066,6 +1103,7 @@ impl Inner {
             }
             return;
         }
+        let causes = [self.cause.get(0), self.cause.get(1)];
         let result = self.boot_into(&space, requester);
         if result.is_ok() {
             if let Some(cell) = &cells[0] {
@@ -1083,7 +1121,7 @@ impl Inner {
                 );
             }
         }
-        self.binding.lock().record(result);
+        self.binding.lock().record(causes, result);
     }
 
     fn boot_into(
@@ -1279,6 +1317,8 @@ impl Device for Boot {
         let b = self.inner.binding.lock();
         Some(Export::Opaque(Arc::new(Attempt {
             number: b.attempts,
+            failures: b.failures,
+            reset_causes: b.reset_causes,
             result: b.last.clone()?,
         })))
     }
