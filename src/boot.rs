@@ -106,9 +106,9 @@
 //! initialises may not work, and the APP CPU is left at the ROM's reset
 //! vector, since the ROM keeps its boot address itself.
 //!
-//! The chunk this device saves is the ROM model's state; everything the boot
-//! writes is guest memory, which the snapshot holds, or a core's reset
-//! address, which a build rebuilds.
+//! The boot chunk holds the trampoline page and the ROM model's state.
+//! Board RAM devices save the loaded segments separately. A fresh build
+//! sets up the cores' reset addresses.
 
 use ::core::fmt;
 use alloc::boxed::Box;
@@ -1332,11 +1332,16 @@ impl Device for Boot {
         }
     }
 
-    // Everything the boot writes is guest memory, which the snapshot holds,
-    // or a core's reset address, which a build rebuilds. What the ROM model
-    // keeps outside guest memory is the chunk.
+    // This device owns the writable trampoline. In particular, the ROM
+    // trap patches its entry literal before the PRO CPU loads it.
     fn save(&self, w: &mut ChunkWriter<'_>) -> Result<()> {
         w.write_u32(STATE_VERSION)?;
+        let mut page = [0; TRAMPOLINE_LEN as usize];
+        self.inner
+            .trampoline
+            .read_at(0, &mut page)
+            .map_err(|e| Error::State(format!("{CLASS_NAME}: reading trampoline: {e}")))?;
+        w.write_all(&page)?;
         #[cfg(feature = "cpu-xtensa")]
         if let Some(m) = &self.inner.model {
             w.write_u8(1)?;
@@ -1347,25 +1352,28 @@ impl Device for Boot {
 
     fn load(&self, r: &mut ChunkReader<'_>) -> Result<()> {
         let v = r.read_u32()?;
-        if v != STATE_VERSION {
-            return Err(Error::State(format!("{CLASS_NAME}: state version {v}")));
-        }
+        let page = match v {
+            // The original format omitted the page. Keep the existing
+            // contents as before. Re-running the loader would overwrite RAM.
+            1 => None,
+            STATE_VERSION => Some(r.take(TRAMPOLINE_LEN as usize)?),
+            _ => return Err(Error::State(format!("{CLASS_NAME}: state version {v}"))),
+        };
         let has = r.read_u8()?;
+        if has != u8::from(self.inner.modelled()) {
+            return Err(Error::State(format!(
+                "{CLASS_NAME}: incompatible ROM model flag {has}"
+            )));
+        }
         #[cfg(feature = "cpu-xtensa")]
         if let Some(m) = &self.inner.model {
-            if has != 1 {
-                return Err(Error::State(format!(
-                    "{CLASS_NAME}: the snapshot has no ROM model state"
-                )));
-            }
             m.load(r)?;
-            self.inner.binding.lock().last = None;
-            return Ok(());
         }
-        if has != 0 {
-            return Err(Error::State(format!(
-                "{CLASS_NAME}: the snapshot has ROM model state this build cannot take"
-            )));
+        if let Some(page) = page {
+            self.inner
+                .trampoline
+                .write_at(0, page)
+                .map_err(|e| Error::State(format!("{CLASS_NAME}: restoring trampoline: {e}")))?;
         }
         self.inner.binding.lock().last = None;
         Ok(())
@@ -1373,7 +1381,7 @@ impl Device for Boot {
 }
 
 /// The boot's snapshot chunk version.
-const STATE_VERSION: u32 = 1;
+const STATE_VERSION: u32 = 2;
 
 impl Instance for Boot {
     fn bind(&self, ctx: &BindCtx<'_>) -> Result<()> {

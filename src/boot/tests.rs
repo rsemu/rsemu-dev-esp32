@@ -110,3 +110,40 @@ fn probing_a_flash_slot_reads_only_the_units_needed_by_the_image() {
     malformed[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(Image::parse(&malformed).is_err());
 }
+
+#[test]
+fn boot_chunks_accept_v1_and_only_replace_the_page_on_a_complete_load() {
+    use rsemu_core::state::{Migrations, StateReader};
+
+    let boot = Boot::new(&Props::new().with_hosts(Arc::default())).unwrap();
+    let page = &boot.inner.trampoline;
+    let pattern = [0x55; TRAMPOLINE_LEN as usize];
+    page.write_at(0, &pattern).unwrap();
+    let bytes = crate::testutil::snapshot(&boot, CLASS_NAME, 1);
+    let state = StateReader::new(&bytes).unwrap();
+    let chunk = state.load("d", CLASS_NAME, 1, &Migrations::new()).unwrap();
+    let saved = chunk.data();
+    assert_eq!(&saved[..4], &2u32.to_le_bytes());
+    let end = 4 + pattern.len();
+    assert_eq!(&saved[4..end], &pattern);
+
+    let changed = [0xaa; TRAMPOLINE_LEN as usize];
+    page.write_at(0, &changed).unwrap();
+    let mut old = 1u32.to_le_bytes().to_vec();
+    old.extend_from_slice(&saved[end..]);
+    let mut reader = ChunkReader::new(&old);
+    boot.load(&mut reader).unwrap();
+    reader.end().unwrap();
+    for n in [0, end - 1, end, saved.len() - 1] {
+        assert!(boot.load(&mut ChunkReader::new(&saved[..n])).is_err());
+    }
+    let mut bad_flag = saved.to_vec();
+    bad_flag[end] = 2;
+    assert!(boot.load(&mut ChunkReader::new(&bad_flag)).is_err());
+    let mut got = [0; TRAMPOLINE_LEN as usize];
+    page.read_at(0, &mut got).unwrap();
+    assert_eq!(got, changed);
+    boot.load(&mut chunk.reader()).unwrap();
+    page.read_at(0, &mut got).unwrap();
+    assert_eq!(got, pattern);
+}

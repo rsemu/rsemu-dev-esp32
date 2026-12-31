@@ -558,3 +558,8 @@ fn benchmark_software_restart() {
         println!("{size} median {} ns/restart ({samples:?})", samples[3]);
     }
 }
+
+#[test]
+fn a_checkpoint_in_the_boot_trampoline_keeps_the_pending_call_target() {
+    harness::check_trampoline(jade(), jade(), rsemu_dev_esp32::boot::ESP32_TRAMPOLINE);
+}

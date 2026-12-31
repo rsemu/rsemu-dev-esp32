@@ -99,3 +99,36 @@ impl Board {
             .is_some_and(|r| r.iter().any(|b| *b != 0))
     }
 }
+
+/// Resume the first instruction after the ROM selected the image.
+pub(crate) fn check_trampoline(mut original: Board, mut resumed: Board, page: u32) {
+    use rsemu_dev_esp32::boot::last_attempt;
+    let entry = page + 4;
+    // Step one cycle of the 240 MHz PRO CPU. A regular run would
+    // defer the whole round until the scheduling boundary.
+    original
+        .machine
+        .step_until(GlobalTime::from_nanos(5))
+        .unwrap();
+    let attempt = last_attempt(&original.machine, "boot").expect("the PRO CPU ran the boot trap");
+    let address = attempt.result.as_ref().unwrap().entry;
+    assert_ne!(address, 0);
+    assert_eq!(original.peek(entry), address);
+
+    let snapshot = original.machine.save().unwrap();
+    resumed.machine.load(&snapshot).unwrap();
+    assert_eq!(
+        resumed.peek(entry),
+        address,
+        "PRO must call the loaded image"
+    );
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    original.run_us(8_000, &mut left);
+    resumed.run_us(8_000, &mut right);
+    assert!(!left.is_empty());
+    assert_eq!(left, right);
+    assert_eq!(
+        resumed.machine.state_hash().unwrap(),
+        original.machine.state_hash().unwrap()
+    );
+}

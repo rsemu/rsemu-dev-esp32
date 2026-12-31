@@ -430,3 +430,8 @@ fn s3_encrypted_boot_does_not_retry_a_plaintext_app() {
     assert_eq!(attempt.reset_causes, [1, 1]);
     assert!(attempt.result.is_err());
 }
+
+#[test]
+fn a_checkpoint_in_the_boot_trampoline_keeps_the_pending_call_target() {
+    harness::check_trampoline(jade(), jade(), rsemu_dev_esp32::boot::TRAMPOLINE);
+}

@@ -47,6 +47,15 @@ The rsemu dependencies declared by this crate are `rsemu-float`, `rsemu-core`,
 `rsemu-bus`, `rsemu-cpu-xtensa`, `rsemu-dev-storage`, `rsemu-dev-display`,
 `rsemu-dev-periph`, `rsemu-dev-usb`.
 
+## Boot checkpoints
+
+Both boards save the 256-byte trampoline in the `esp32.boot` device chunk.
+This allows a fresh machine to resume between the ROM loader selecting a flash
+image and the PRO core calling its entry point. Older version 1 boot chunks
+still load, but omitted the trampoline. Take a new checkpoint outside that
+short interval when migrating an older run. Loading leaves the previous
+boot attempt out of the monitor diagnostics until the next boot.
+
 ## Developing
 
 Clone [rsemu-dev](https://github.com/rsemu/rsemu-dev) and run these commands
