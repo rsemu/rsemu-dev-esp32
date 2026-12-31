@@ -37,7 +37,7 @@ exclude = [
 rsemu-float = { version = "0.2", default-features = false, optional = true }
 rsemu-core = { version = "0.2.3", default-features = false, optional = true }
 rsemu-bus = { version = "0.2", default-features = false, optional = true }
-rsemu-cpu-xtensa = { version = "0.2.5", default-features = false, optional = true }
+rsemu-cpu-xtensa = { version = "0.2.6", default-features = false, optional = true }
 rsemu-dev-storage = { version = "0.2", default-features = false, optional = true }
 rsemu-dev-display = { version = "0.2", default-features = false, optional = true }
 rsemu-dev-periph = { version = "0.2", default-features = false, optional = true }

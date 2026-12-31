@@ -563,3 +563,45 @@ fn benchmark_software_restart() {
 fn a_checkpoint_in_the_boot_trampoline_keeps_the_pending_call_target() {
     harness::check_trampoline(jade(), jade(), rsemu_dev_esp32::boot::ESP32_TRAMPOLINE);
 }
+
+#[test]
+fn checkpoint_after_the_rtc_reset_pulse_still_restarts_pro() {
+    use rsemu_core::space::MemAttrs;
+    use rsemu_core::value::Width;
+    use rsemu_dev_esp32::boot::last_attempt;
+
+    let (image, _) = program::restart_image();
+    let make = || board("esp32", &flash_with(&image), (135, 240));
+    let mut b = make();
+    b.run_us(1000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32.dram), 1);
+    const OPTIONS: u32 = 0x3ff4_8000;
+    let reset = b.peek(OPTIONS) | (1 << 5);
+    let space = b.machine.space("mem").unwrap();
+    for (addr, value) in [(ESP32.dram, 0xdead_beef), (OPTIONS, reset)] {
+        space
+            .write(
+                u64::from(addr),
+                Width::U32,
+                u64::from(value),
+                MemAttrs::DEFAULT,
+            )
+            .unwrap();
+    }
+    // The wire is low again. Only the PRO CPU knows it owes a restart.
+    assert_eq!(b.peek(OPTIONS) & (1 << 5), 0);
+    let mut resumed = make();
+    resumed.machine.load(&b.machine.save().unwrap()).unwrap();
+    b.run_us(5000, &mut Vec::new());
+    resumed.run_us(5000, &mut Vec::new());
+    assert_eq!(b.peek(ESP32.dram), 1);
+    assert_eq!(resumed.peek(ESP32.dram), 1, "PRO must reload the image");
+    assert_eq!(
+        last_attempt(&resumed.machine, "boot").unwrap().reset_causes[0],
+        12
+    );
+    assert_eq!(
+        b.machine.state_hash().unwrap(),
+        resumed.machine.state_hash().unwrap()
+    );
+}
