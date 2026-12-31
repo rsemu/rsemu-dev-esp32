@@ -10,6 +10,11 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.16](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.15...v0.2.16) - 2026-12-31
+
+### Fixed
+
+- *(esp32)* require Xtensa reset latch restoration across a checkpoint
 ## [0.2.15](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.14...v0.2.15) - 2026-12-31
 
 ### Fixed
