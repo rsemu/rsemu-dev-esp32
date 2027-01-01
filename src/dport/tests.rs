@@ -110,3 +110,43 @@ fn old_snapshots_start_without_a_pending_flash_program() {
     assert_eq!(restored.peek(APPCPU_CTRL_D), 0x4008_1234);
     assert_eq!(restored.regs.crypt.read(0x28, false), 0);
 }
+
+#[test]
+fn releases_capture_the_address_once_per_falling_hold_edge() {
+    use rsemu_core::Diagnostic;
+    let d = Dport::with_defaults();
+    let releases = |count| {
+        d.diagnostics()
+            .contains(&Diagnostic::new("app_releases", count))
+    };
+    assert!(releases(0));
+    d.regs.write(APPCPU_CTRL_B, 1, !0);
+    d.regs.write(APPCPU_CTRL_C, 0, !0);
+    d.regs.write(APPCPU_CTRL_D, 0x4008_1234, !0);
+    d.regs.write(APPCPU_CTRL_A, 0, !1);
+    assert!(releases(0), "reset bit masked");
+    d.regs.write(APPCPU_CTRL_A, 0, 1);
+    d.regs.write(APPCPU_CTRL_A, 0, 1);
+    d.regs.write(APPCPU_CTRL_D, 0, !0);
+    assert!(releases(1));
+    assert!(
+        d.diagnostics()
+            .contains(&Diagnostic::new("last_release_addr", "0x40081234"))
+    );
+    d.regs.write(APPCPU_CTRL_C, 1, !0);
+    d.regs.write(APPCPU_CTRL_C, 0, !0);
+    assert!(releases(2));
+    assert!(
+        d.diagnostics()
+            .contains(&Diagnostic::new("last_release_addr", "0x00000000"))
+    );
+    let fresh = Dport::with_defaults();
+    snapshot_round_trip(&d, &fresh, CLASS_NAME, STATE_VERSION);
+    assert!(
+        fresh
+            .diagnostics()
+            .contains(&Diagnostic::new("app_releases", 0))
+    );
+    d.reset(ResetKind::Cold);
+    assert!(releases(2));
+}

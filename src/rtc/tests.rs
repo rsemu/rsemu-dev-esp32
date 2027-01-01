@@ -106,3 +106,57 @@ fn a_snapshot_round_trips() {
     snapshot_round_trip(&r, &restored, CLASS_NAME, STATE_VERSION);
     assert_eq!(restored.peek(0xb4), 7);
 }
+
+#[test]
+fn reset_requests_survive_sampling_without_replaying_on_restore() {
+    use rsemu_core::Diagnostic;
+
+    for chip in [Chip::Esp32, Chip::Esp32S3] {
+        let r = rtc(chip);
+        let regs = Regs(Arc::clone(&r.shared));
+        regs.write(OPTIONS0, SW_PROCPU_RST | SW_APPCPU_RST, SW_APPCPU_RST);
+        w(&r, OPTIONS0, SW_PROCPU_RST | SW_APPCPU_RST);
+        w(&r, OPTIONS0, SW_SYS_RST);
+        r.reset(ResetKind::Warm);
+        let sample = r.diagnostics();
+        assert_eq!(sample, r.diagnostics());
+        for (field, n) in [
+            ("sw_pro_resets", 1),
+            ("sw_app_resets", 2),
+            ("sw_system_resets", 1),
+            ("wdt_system_resets", 0),
+        ] {
+            assert!(sample.contains(&Diagnostic::new(field, n)), "{sample:?}");
+        }
+        let restored = rtc(chip);
+        w(&restored, OPTIONS0, SW_PROCPU_RST);
+        w(&restored, OPTIONS0, SW_PROCPU_RST);
+        snapshot_round_trip(&r, &restored, CLASS_NAME, STATE_VERSION);
+        let fields = restored.diagnostics();
+        assert!(fields.contains(&Diagnostic::new("sw_pro_resets", 2)));
+        assert!(fields.contains(&Diagnostic::new("sw_app_resets", 0)));
+    }
+}
+
+#[test]
+fn watchdog_requests_are_distinct_from_software_requests() {
+    use rsemu_core::Diagnostic;
+    for chip in [Chip::Esp32, Chip::Esp32S3] {
+        let r = rtc(chip);
+        let cfg = layout(chip).wdtconfig0;
+        w(&r, cfg + 0x18, WDT_KEY);
+        w(&r, cfg + 4, 10);
+        w(&r, cfg + 8, 20);
+        // Stage zero resets PRO only. Stage one requests a system reset.
+        w(&r, cfg, (1 << 31) | (2 << 28) | (3 << 25) | (1 << 9));
+        r.advance_to(10);
+        let first = r.diagnostics();
+        assert!(first.contains(&Diagnostic::new("wdt_pro_resets", 1)));
+        assert!(first.contains(&Diagnostic::new("wdt_app_resets", 0)));
+        assert!(first.contains(&Diagnostic::new("wdt_system_resets", 0)));
+        r.advance_to(30);
+        let second = r.diagnostics();
+        assert!(second.contains(&Diagnostic::new("wdt_system_resets", 1)));
+        assert!(second.contains(&Diagnostic::new("sw_system_resets", 0)));
+    }
+}

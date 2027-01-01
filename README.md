@@ -73,6 +73,24 @@ a software CPU reset. Check `rtc.app_stall` alongside the classic ESP32's
 it independently of the RTC controller. The DPORT fields distinguish
 these cases and include the programmed APP boot address.
 
+Short reset pulses can come and go between samples. On both parts,
+`rtc.sw_pro_resets`, `rtc.sw_app_resets` and `rtc.sw_system_resets` count
+software reset requests. The matching `rtc.wdt_pro_resets`,
+`rtc.wdt_app_resets` and `rtc.wdt_system_resets` count requests from
+the RTC watchdog. Timer group watchdogs are separate. Several requests
+can precede a single boot attempt.
+
+On the classic ESP32, `dport.app_releases` counts guest writes that
+take the DPORT hold line from high to low. This includes an unstall.
+`dport.last_release_addr` captures the APP boot address at that edge,
+even if the guest later clears the register. Check the release count
+before interpreting a zero address. The RTC can still hold the CPU,
+and a release alone does not establish that the application ran.
+
+These counters and the captured address describe observations in this
+machine instance. They survive reset and stay local across snapshot
+loads. Loading or announcing the control lines creates no new events.
+
 ## Developing
 
 Clone [rsemu-dev](https://github.com/rsemu/rsemu-dev) and run these commands

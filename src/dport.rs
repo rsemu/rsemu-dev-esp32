@@ -45,7 +45,7 @@ use rsemu_core::machine::Instance;
 use rsemu_core::props::Props;
 use rsemu_core::space::{MemOps, Region, RegionRef};
 use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use rsemu_core::sync::{LockRank, Mutex};
+use rsemu_core::sync::{AtomicU32, AtomicU64, LockRank, Mutex, Ordering};
 use rsemu_core::wire::{WireId, WireSource};
 
 /// The class name.
@@ -133,6 +133,10 @@ fn reset_regs() -> Vec<u32> {
 struct Regs {
     crypt: Arc<super::flashcrypt::Link>,
     words: Mutex<Vec<u32>>,
+    // Observations only. A reset or snapshot load restores the lines
+    // without manufacturing an edge from an APPCPU_CTRL write.
+    releases: AtomicU64,
+    release_addr: AtomicU32,
     matrix: Arc<IntMatrix>,
     app_reset: OutPin,
     app_hold: OutPin,
@@ -210,10 +214,16 @@ impl Block for Regs {
             o => {
                 {
                     let mut w = self.words.lock();
+                    let held = matches!(o, APPCPU_CTRL_A..=APPCPU_CTRL_C) && Self::app_lines(&w).1;
                     let slot = &mut w[(o / 4) as usize];
                     *slot = merge(*slot, value, mask);
                     if offset == SLAVE_SPI_CONFIG {
                         self.crypt.enable(*slot);
+                    }
+                    if held && !Self::app_lines(&w).1 {
+                        self.release_addr
+                            .store(w[(APPCPU_CTRL_D / 4) as usize], Ordering::Relaxed);
+                        self.releases.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 if matches!(o, APPCPU_CTRL_A..=APPCPU_CTRL_C | FROM_CPU_0..=0x0e8) {
@@ -261,6 +271,8 @@ impl Dport {
         let regs = Arc::new(Regs {
             crypt: link,
             words: Mutex::with_rank(LockRank::DEVICE, reset_regs()),
+            releases: AtomicU64::new(0),
+            release_addr: AtomicU32::new(0),
             matrix: Arc::new(IntMatrix::new(ESP32_SOURCES)),
             app_reset: OutPin::default(),
             app_hold: OutPin::default(),
@@ -320,6 +332,11 @@ impl Device for Dport {
             Diagnostic::new("app_clock", ctrl(APPCPU_CTRL_B) & 1 != 0),
             Diagnostic::new("app_stall", ctrl(APPCPU_CTRL_C) & 1 != 0),
             Diagnostic::new("app_hold", hold),
+            Diagnostic::new("app_releases", self.regs.releases.load(Ordering::Relaxed)),
+            Diagnostic::new(
+                "last_release_addr",
+                format_args!("{:#010x}", self.regs.release_addr.load(Ordering::Relaxed))
+            ),
             Diagnostic::new(
                 "app_boot_addr",
                 format_args!("{:#010x}", ctrl(APPCPU_CTRL_D))

@@ -59,7 +59,7 @@ use rsemu_core::props::{Props, ValueKind};
 use rsemu_core::sched::LazyHandle;
 use rsemu_core::space::{MemOps, Region, RegionRef};
 use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use rsemu_core::sync::{LockRank, Mutex};
+use rsemu_core::sync::{AtomicU64, LockRank, Mutex, Ordering};
 use rsemu_core::wire::WireSource;
 
 /// The class name.
@@ -261,8 +261,33 @@ struct Effects {
     machine: bool,
 }
 
+/// Host observations, independent of the registers and the saved
+/// reset cause. Count requests even when several precede one boot.
+#[derive(Default)]
+struct ResetCounts {
+    pro: AtomicU64,
+    app: AtomicU64,
+    system: AtomicU64,
+}
+
+impl ResetCounts {
+    fn record(&self, effects: Effects) {
+        if effects.pro_reset {
+            self.pro.fetch_add(1, Ordering::Relaxed);
+        }
+        if effects.app_reset {
+            self.app.fetch_add(1, Ordering::Relaxed);
+        }
+        if effects.machine {
+            self.system.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 struct Shared {
     chip: Chip,
+    software: ResetCounts,
+    watchdog: ResetCounts,
     state: Mutex<State>,
     lazy: Lazy,
     irq: OutPin,
@@ -361,6 +386,7 @@ impl Shared {
                     }
                     _ => {}
                 }
+                self.watchdog.record(e);
                 self.publish(&s);
                 e
             };
@@ -433,6 +459,7 @@ impl Block for Regs {
                         sh.cause.set(1, 0x0c);
                         e.app_reset = true;
                     }
+                    sh.software.record(e);
                 }
                 TIME_UPDATE => {
                     let stored = merge(s.reg(TIME_UPDATE), value, mask) & !TIME_UPDATE_BIT;
@@ -516,6 +543,8 @@ impl RtcCntl {
     fn build(chip: Chip, cause: Arc<ResetCause>) -> RtcCntl {
         let shared = Arc::new(Shared {
             chip,
+            software: ResetCounts::default(),
+            watchdog: ResetCounts::default(),
             state: Mutex::with_rank(LockRank::DEVICE, State::reset(chip, 0)),
             lazy: Lazy::default(),
             irq: OutPin::default(),
@@ -578,6 +607,18 @@ impl Device for RtcCntl {
             Diagnostic::new("app_reset", format_args!("{:#04x}", sh.cause.get(1))),
             Diagnostic::new("pro_stall", pro),
             Diagnostic::new("app_stall", app),
+            Diagnostic::new("sw_pro_resets", sh.software.pro.load(Ordering::Relaxed)),
+            Diagnostic::new("sw_app_resets", sh.software.app.load(Ordering::Relaxed)),
+            Diagnostic::new(
+                "sw_system_resets",
+                sh.software.system.load(Ordering::Relaxed)
+            ),
+            Diagnostic::new("wdt_pro_resets", sh.watchdog.pro.load(Ordering::Relaxed)),
+            Diagnostic::new("wdt_app_resets", sh.watchdog.app.load(Ordering::Relaxed)),
+            Diagnostic::new(
+                "wdt_system_resets",
+                sh.watchdog.system.load(Ordering::Relaxed)
+            ),
         ]
     }
 
