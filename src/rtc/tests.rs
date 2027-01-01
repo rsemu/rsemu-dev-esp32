@@ -62,8 +62,16 @@ fn the_watchdog_interrupts_and_a_stall_holds_a_core() {
     w(&r, 0xac, 0x21 << 20);
     w(&r, OPTIONS0, 2);
     assert!(stall.high());
+    assert!(
+        r.diagnostics()
+            .contains(&rsemu_core::Diagnostic::new("app_stall", true))
+    );
     w(&r, OPTIONS0, 0);
     assert!(!stall.high());
+    assert!(
+        r.diagnostics()
+            .contains(&rsemu_core::Diagnostic::new("app_stall", false))
+    );
     // Locked, the watchdog takes no writes.
     w(&r, 0xa4, 0);
     w(&r, 0x8c, 0);

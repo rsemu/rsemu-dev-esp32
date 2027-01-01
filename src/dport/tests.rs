@@ -22,6 +22,21 @@ fn the_app_cpu_is_held_until_clocked_unstalled_and_let_out_of_reset() {
     // A stall holds it again without a reset.
     d.regs.write(APPCPU_CTRL_C, 1, !0);
     assert!(hold.high() && !reset.high());
+    let fields = d.diagnostics();
+    for (key, value) in [
+        ("app_reset", "false"),
+        ("app_hold", "true"),
+        ("app_clock", "true"),
+        ("app_stall", "true"),
+        ("app_boot_addr", "0x40081234"),
+    ] {
+        assert!(fields.contains(&rsemu_core::Diagnostic::new(key, value)));
+    }
+    d.regs.write(APPCPU_CTRL_C, 0, !0);
+    assert!(
+        d.diagnostics()
+            .contains(&rsemu_core::Diagnostic::new("app_hold", false))
+    );
 }
 
 #[test]

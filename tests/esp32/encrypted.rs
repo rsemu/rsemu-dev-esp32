@@ -196,9 +196,27 @@ fn storage_configuration_is_fixed_across_fuse_program_and_restore() {
 
 #[test]
 fn distinguish_a_missing_reset_from_a_failed_image_reload() {
+    use rsemu_core::Diagnostic;
+
+    let sample = |machine: &rsemu_core::machine::Machine| {
+        let fields = machine.diagnostics();
+        assert_eq!(fields, machine.diagnostics());
+        fields
+            .into_iter()
+            .filter_map(|(path, field)| (path == "boot").then_some(field))
+            .collect::<Vec<_>>()
+    };
     let (image, _) = program::restart_image();
     let mut b = installed(APP_OFFSET, image);
     assert!(last_attempt(&b.machine, "boot").is_none());
+    assert_eq!(
+        sample(&b.machine),
+        [
+            Diagnostic::new("attempts", 0),
+            Diagnostic::new("failures", 0),
+            Diagnostic::new("outcome", "none"),
+        ]
+    );
     b.run_us(2000, &mut Vec::new());
     let loaded = last_attempt(&b.machine, "boot").unwrap();
     assert_eq!(loaded.number, 1);
@@ -222,6 +240,14 @@ fn distinguish_a_missing_reset_from_a_failed_image_reload() {
     assert_eq!(failed.number, 2);
     assert_eq!(failed.failures, 1);
     assert_eq!(failed.reset_causes, [12, 1]);
+    let fields = sample(&b.machine);
+    assert!(fields.contains(&Diagnostic::new("outcome", "failed")));
+    assert!(fields.contains(&Diagnostic::new("pro_reset_at_boot", "0x0c")));
+    assert!(fields.contains(&Diagnostic::new(
+        "load_error",
+        failed.result.as_ref().unwrap_err()
+    )));
+    assert!(!fields.iter().any(|f| f.name == "entry"));
     let view = format!("{:#?}", b.machine.device("boot").unwrap().device());
     assert!(
         view.contains("attempts: 2") && view.contains("load_error"),
@@ -233,6 +259,14 @@ fn distinguish_a_missing_reset_from_a_failed_image_reload() {
     assert_eq!(b.peek(0x3ff4_8034) & 63, 12);
     b.machine.load(&saved).unwrap();
     assert!(last_attempt(&b.machine, "boot").is_none());
+    assert_eq!(
+        sample(&b.machine),
+        [
+            Diagnostic::new("attempts", 2),
+            Diagnostic::new("failures", 1),
+            Diagnostic::new("outcome", "none"),
+        ]
+    );
     wr(&b, 0x3ff4_8000, reset);
     b.run_us(2000, &mut Vec::new());
     let again = last_attempt(&b.machine, "boot").unwrap();
@@ -245,4 +279,9 @@ fn distinguish_a_missing_reset_from_a_failed_image_reload() {
         "{view}"
     );
     assert_eq!(again.result, loaded.result);
+    let fields = sample(&b.machine);
+    assert!(fields.contains(&Diagnostic::new("outcome", "loaded")));
+    assert!(fields.contains(&Diagnostic::new("image_offset", "0x10000")));
+    assert!(fields.contains(&Diagnostic::new("attempts", 3)));
+    assert!(!fields.iter().any(|f| f.name == "load_error"));
 }

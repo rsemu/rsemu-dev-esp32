@@ -568,6 +568,19 @@ pub static CLASS: DeviceClass = DeviceClass {
 };
 
 impl Device for RtcCntl {
+    fn diagnostics(&self) -> Vec<rsemu_core::Diagnostic> {
+        use rsemu_core::Diagnostic;
+        // Read the saved state without synchronizing the lazy watchdog.
+        let sh = &self.shared;
+        let (pro, app) = sh.state.lock().stalls(sh.lay());
+        alloc::vec![
+            Diagnostic::new("pro_reset", format_args!("{:#04x}", sh.cause.get(0))),
+            Diagnostic::new("app_reset", format_args!("{:#04x}", sh.cause.get(1))),
+            Diagnostic::new("pro_stall", pro),
+            Diagnostic::new("app_stall", app),
+        ]
+    }
+
     fn class(&self) -> &'static DeviceClass {
         &CLASS
     }

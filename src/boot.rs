@@ -1298,6 +1298,39 @@ pub static CLASS: DeviceClass = DeviceClass {
 };
 
 impl Device for Boot {
+    fn diagnostics(&self) -> Vec<rsemu_core::Diagnostic> {
+        use rsemu_core::Diagnostic;
+        let b = self.inner.binding.lock();
+        let mut fields = alloc::vec![
+            Diagnostic::new("attempts", b.attempts),
+            Diagnostic::new("failures", b.failures),
+        ];
+        let Some(last) = &b.last else {
+            fields.push(Diagnostic::new("outcome", "none"));
+            return fields;
+        };
+        let [pro, app] = b.reset_causes;
+        fields.extend([
+            Diagnostic::new("pro_reset_at_boot", format_args!("{pro:#04x}")),
+            Diagnostic::new("app_reset_at_boot", format_args!("{app:#04x}")),
+        ]);
+        match last {
+            Ok(report) => fields.extend([
+                Diagnostic::new("outcome", "loaded"),
+                Diagnostic::new("image_offset", format_args!("{:#x}", report.offset)),
+                Diagnostic::new("entry", format_args!("{:#010x}", report.entry)),
+                Diagnostic::new("bootloader", report.bootloader),
+                Diagnostic::new("copied", report.copied),
+                Diagnostic::new("mapped", report.mapped),
+            ]),
+            Err(reason) => fields.extend([
+                Diagnostic::new("outcome", "failed"),
+                Diagnostic::new("load_error", reason),
+            ]),
+        }
+        fields
+    }
+
     fn class(&self) -> &'static DeviceClass {
         &CLASS
     }

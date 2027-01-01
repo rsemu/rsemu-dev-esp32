@@ -56,6 +56,23 @@ still load, but omitted the trampoline. Take a new checkpoint outside that
 short interval when migrating an older run. Loading leaves the previous
 boot attempt out of the monitor diagnostics until the next boot.
 
+## Diagnosing a restart
+
+Compare two calls to `Machine::diagnostics()` across the reset.
+The `boot` device counts completed loader `attempts` and `failures`.
+If the count stays fixed, the loader has yet to complete another attempt.
+An `outcome` of `failed` includes `load_error`. A `loaded` result includes
+the image offset, entry point, bootloader flag and segment counts.
+It confirms placement of the image, not execution of its entry point.
+On restore the local counts survive and `outcome` returns to `none`.
+
+Both boards expose the PRO and APP reset causes at loader entry on
+`boot` and their current values on `rtc`. For example, `0x0c` indicates
+a software CPU reset. Check `rtc.app_stall` alongside the classic ESP32's
+`dport.app_hold`. DPORT can hold APP in reset, gate its clock or stall
+it independently of the RTC controller. The DPORT fields distinguish
+these cases and include the programmed APP boot address.
+
 ## Developing
 
 Clone [rsemu-dev](https://github.com/rsemu/rsemu-dev) and run these commands

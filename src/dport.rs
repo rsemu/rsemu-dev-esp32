@@ -310,6 +310,23 @@ pub static CLASS: DeviceClass = DeviceClass {
 };
 
 impl Device for Dport {
+    fn diagnostics(&self) -> Vec<rsemu_core::Diagnostic> {
+        use rsemu_core::Diagnostic;
+        let w = self.regs.words.lock();
+        let (reset, hold) = Regs::app_lines(&w);
+        let ctrl = |offset: u32| w[(offset / 4) as usize];
+        alloc::vec![
+            Diagnostic::new("app_reset", reset),
+            Diagnostic::new("app_clock", ctrl(APPCPU_CTRL_B) & 1 != 0),
+            Diagnostic::new("app_stall", ctrl(APPCPU_CTRL_C) & 1 != 0),
+            Diagnostic::new("app_hold", hold),
+            Diagnostic::new(
+                "app_boot_addr",
+                format_args!("{:#010x}", ctrl(APPCPU_CTRL_D))
+            ),
+        ]
+    }
+
     fn class(&self) -> &'static DeviceClass {
         &CLASS
     }
