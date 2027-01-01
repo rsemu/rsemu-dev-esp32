@@ -10,6 +10,11 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.18](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.17...v0.2.18) - 2027-01-01
+
+### Added
+
+- count ESP32 software and RTC watchdog resets and capture APP release addresses
 ## [0.2.17](https://github.com/rsemu/rsemu-dev-esp32/compare/v0.2.16...v0.2.17) - 2027-01-01
 
 ### Added
